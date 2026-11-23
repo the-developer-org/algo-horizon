@@ -487,15 +487,30 @@ function isLiveWindow(): boolean {
   return mins >= START_MIN && mins <= END_MIN;
 }
 
+function getIstTimeString(): string {
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).format(new Date());
+}
+
 export default function LiveMarketPage() {
   const [momentumFilter, setMomentumFilter] = useState<'all' | 'up' | 'down'>('all');
   const [changeOrder, setChangeOrder] = useState<'default' | 'positive' | 'negative'>('default');
   const [inWindow, setInWindow] = useState(false);
+  const [nseTime, setNseTime] = useState<string>('');
+
   useEffect(() => {
-    const check = () => setInWindow(isLiveWindow());
-    check();
-    const id = setInterval(check, 15000);
-    return () => clearInterval(id);
+    setNseTime(getIstTimeString());
+    setInWindow(isLiveWindow());
+    const interval = setInterval(() => {
+      setNseTime(getIstTimeString());
+      setInWindow(isLiveWindow());
+    }, 1000);
+    return () => clearInterval(interval);
   }, []);
   const feed = useMarketFeedStatus(inWindow);
   const stomp = useMarketDataStatus(inWindow);
@@ -540,7 +555,7 @@ export default function LiveMarketPage() {
 
   const backendBase = (process.env.NEXT_PUBLIC_BACKEND_URL || '').replace(/\/$/, '');
   const useLiveCandleSocket = candlesSocketEnabled();
-  const { candlesByInstrument: liveCandlesMap } = useLiveCandles(backendBase, useLiveCandleSocket);
+  const { candlesByInstrument: liveCandlesMap } = useLiveCandles(backendBase, useLiveCandleSocket, names);
 
   const applyActiveAlerts = (list: MarketAlert[]) => {
     setAlerts(list);
@@ -1112,7 +1127,29 @@ export default function LiveMarketPage() {
                   LIVE FEED
                 </span>
               </div>
-              <h1 className="text-3xl font-extrabold tracking-tight text-slate-900 md:text-4xl">Live Market</h1>
+              <div className="flex items-center gap-3">
+                <h1 className="text-3xl font-extrabold tracking-tight text-slate-900 md:text-4xl">Live Market</h1>
+                {nseTime && (
+                  <div
+                    title={inWindow ? 'NSE Market Open (09:15 - 15:30 IST)' : 'NSE Market Closed'}
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1 font-mono text-base font-bold tabular-nums shadow-sm transition-colors ${
+                      inWindow
+                        ? 'border-emerald-300 bg-emerald-50 text-emerald-700 shadow-emerald-500/10'
+                        : 'border-rose-300 bg-rose-50 text-rose-700 shadow-rose-500/10'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-2 w-2 rounded-full ${
+                        inWindow ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'
+                      }`}
+                    />
+                    <span>{nseTime}</span>
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider opacity-75">
+                      {inWindow ? 'IST' : 'CLOSED'}
+                    </span>
+                  </div>
+                )}
+              </div>
             </div>
             <div className="flex flex-wrap items-center gap-3">
               <span className={`rounded-full border px-3 py-2 text-sm font-semibold ${STATUS_STYLE[status]}`}>
@@ -1345,9 +1382,10 @@ export default function LiveMarketPage() {
               const streamCandles = useLiveCandleSocket
                 ? liveCandlesMap[gapKey] ?? liveCandlesMap[key] ?? liveCandlesMap[gapKey.split('|').pop() ?? '']
                 : undefined;
-              const displayCandles = streamCandles && streamCandles.length > 0
+              const rawCandles = streamCandles && streamCandles.length > 0
                 ? streamCandles
                 : gapInfo?.candles ?? [];
+              const displayCandles = rawCandles.length > 3 ? rawCandles.slice(-3) : rawCandles;
               const hasUnreliable = streamCandles?.some((c) => c.reliable === false);
               const color = change === undefined ? 'text-gray-700' : change >= 0 ? 'text-green-600' : 'text-red-600';
               const border = change === undefined ? 'border-slate-200' : change >= 0 ? 'border-emerald-200' : 'border-rose-200';
@@ -1430,9 +1468,13 @@ export default function LiveMarketPage() {
                             const ink = up ? 'bg-green-600' : 'bg-red-600';
                             const frame = up ? 'border-green-700' : 'border-red-700';
                             const isLive = 'complete' in candle && candle.complete === false;
+                            const isWaiting = 'tradeCount' in candle && (candle.tradeCount === 0 || candle.tradeCount === undefined) && isLive;
                             const enriched = candle as EnrichedLiveCandle;
                             const lastGlow = enriched.lastGlow;
                             const glowKey = enriched.lastGlowTimestamp ?? 0;
+                            const barProgress = 'tradeCount' in candle && typeof candle.tradeCount === 'number' && candle.tradeCount > 0
+                              ? `${candle.tradeCount}/5m`
+                              : null;
 
                             const highFlashClass = lastGlow === 'high-up' ? 'candle-flash-high' : '';
                             const lowFlashClass = lastGlow === 'low-down' ? 'candle-flash-low' : '';
@@ -1453,8 +1495,17 @@ export default function LiveMarketPage() {
                                     </span>
                                   )}
                                 </div>
-                                <div className={`${box} mb-4 mt-1`}>
-                                  {ocPct === undefined ? '—' : `${ocPct >= 0 ? '+' : ''}${ocPct.toFixed(2)}%`}
+                                <div className={`${box} mb-4 mt-1 relative`}>
+                                  {isWaiting
+                                    ? 'WAITING'
+                                    : ocPct === undefined
+                                      ? '—'
+                                      : `${ocPct >= 0 ? '+' : ''}${ocPct.toFixed(2)}%`}
+                                  {barProgress && isLive && (
+                                    <span className="absolute -bottom-3 text-[9px] font-semibold text-slate-400">
+                                      {barProgress}
+                                    </span>
+                                  )}
                                 </div>
                                 <div className={`mb-1 text-center text-[10px] font-bold leading-none tabular-nums transition-all ${tone} ${highFlashClass}`}>
                                   {candle.high.toFixed(2)}
