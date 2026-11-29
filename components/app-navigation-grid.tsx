@@ -83,6 +83,7 @@ const navigationGroups: NavigationGroup[] = [
       { title: "Scalping", href: "/scalping", icon: Zap },
       { title: "Nexus Stocks", href: "/nexus/stocks", icon: Layers },
       { title: "Nexus Options", href: "/nexus/options", icon: Layers },
+      { title: "Manual P&L (Nawaz)", href: "/manual-pnl", icon: CircleDollarSign },
     ],
   },
   {
@@ -103,7 +104,7 @@ const navigationGroups: NavigationGroup[] = [
     color: "from-slate-600 to-slate-800",
     items: [
       { title: "Tick Data", href: "/tick-data", icon: Database },
-      { title: "Portfolio", href: "/portfolio", icon: CircleDollarSign },
+      { title: "API Calls", href: "/api-calls", icon: Activity },
       { title: "Admin Panel", href: "/admin", icon: Settings },
       { title: "Upstox Management", href: "/auth/upstox-management", icon: Link2 },
       { title: "Google Meet", href: "https://meet.google.com/cho-wpms-pbk", icon: Users, external: true },
