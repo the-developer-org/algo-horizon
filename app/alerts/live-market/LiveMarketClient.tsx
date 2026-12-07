@@ -66,6 +66,31 @@ interface SectorialChange {
   chgValue: number;
 }
 
+interface SectorialRankingEntry {
+  rank: number;
+  percentage: number;
+}
+
+interface SectorialRankingResponse {
+  date: string;
+  minutesRecorded: number;
+  snapshotTimes: string[];
+  rankings: Record<string, SectorialRankingEntry[]>;
+}
+
+function formatIstMinute(iso: string): string {
+  try {
+    return new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Kolkata',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).format(new Date(iso));
+  } catch {
+    return iso;
+  }
+}
+
 function normalizeKey(key: string) {
   return key.replace('-', '|');
 }
@@ -487,6 +512,17 @@ function isLiveWindow(): boolean {
   return mins >= START_MIN && mins <= END_MIN;
 }
 
+function isRankingsWindow(): boolean {
+  if (process.env.NEXT_PUBLIC_RANKINGS_ALL_DAY === 'true') return true;
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Kolkata', weekday: 'short', hour: 'numeric', minute: 'numeric', hourCycle: 'h23',
+  }).formatToParts(new Date());
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '';
+  if (get('weekday') === 'Sat' || get('weekday') === 'Sun') return false;
+  const mins = Number(get('hour')) * 60 + Number(get('minute'));
+  return mins >= 9 * 60 + 15 && mins <= 9 * 60 + 25;
+}
+
 function getIstTimeString(): string {
   return new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Asia/Kolkata',
@@ -522,6 +558,16 @@ export default function LiveMarketPage() {
   const [addOpen, setAddOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [tab, setTab] = useState<InstrumentTab>('stocks');
+  useEffect(() => {
+    const saved = localStorage.getItem('live_market_tab');
+    if (saved && INSTRUMENT_TABS.some((t) => t.id === saved)) {
+      setTab(saved as InstrumentTab);
+    }
+  }, []);
+  const updateTab = (next: InstrumentTab) => {
+    setTab(next);
+    localStorage.setItem('live_market_tab', next);
+  };
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [selectedStock, setSelectedStock] = useState<{ key: string; name: string; expiry?: string; instrumentKey?: string } | null>(null);
   const [targetPrice, setTargetPrice] = useState('');
@@ -538,6 +584,7 @@ export default function LiveMarketPage() {
   const [sectorialError, setSectorialError] = useState<string | null>(null);
   const [sectorialSocketStatus, setSectorialSocketStatus] = useState<'connecting' | 'connected' | 'disconnected' | 'error'>('connecting');
   const [indexParameterMap, setIndexParameterMap] = useState<Record<string, Record<string, number>>>({});
+  const [sectorialRankings, setSectorialRankings] = useState<SectorialRankingResponse | null>(null);
 
   // Names from the instrument key mapping (name -> key).
   useEffect(() => {
@@ -556,6 +603,33 @@ export default function LiveMarketPage() {
   const backendBase = (process.env.NEXT_PUBLIC_BACKEND_URL || '').replace(/\/$/, '');
   const useLiveCandleSocket = candlesSocketEnabled();
   const { candlesByInstrument: liveCandlesMap } = useLiveCandles(backendBase, useLiveCandleSocket, names);
+
+  useEffect(() => {
+    if (tab !== 'indexes' || !backendBase) return;
+    let active = true;
+    const loadRankings = async () => {
+      try {
+        const res = await fetch(`${backendBase}/api/tredcode/rankings`, { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = (await res.json()) as SectorialRankingResponse;
+        if (active && data && typeof data === 'object' && data.rankings) {
+          setSectorialRankings(data);
+        }
+      } catch {
+        // ignore
+      }
+    };
+    void loadRankings();
+    const id = setInterval(() => {
+      if (isRankingsWindow() && (!sectorialRankings || sectorialRankings.minutesRecorded < 10)) {
+        void loadRankings();
+      }
+    }, 60000);
+    return () => {
+      active = false;
+      clearInterval(id);
+    };
+  }, [tab, backendBase, sectorialRankings?.minutesRecorded]);
 
   const applyActiveAlerts = (list: MarketAlert[]) => {
     setAlerts(list);
@@ -795,7 +869,7 @@ export default function LiveMarketPage() {
 
   const showLiveIndex = (index: { key: string; name: string; instrumentKey: string }) => {
     const liveKey = liveKeyFor(index) ?? index.key;
-    setTab('indexes');
+    updateTab('indexes');
     setSelectedIndex(liveKey);
     if (liveIndexes[liveKey]?.length) return;
 
@@ -1166,7 +1240,7 @@ export default function LiveMarketPage() {
                   <button
                     key={tabItem.id}
                     type="button"
-                    onClick={() => setTab(tabItem.id)}
+                    onClick={() => updateTab(tabItem.id)}
                     aria-pressed={tab === tabItem.id}
                     className={`px-3 py-1.5 text-xs font-semibold transition ${index === 0 ? 'rounded-l-md border-r border-slate-200' : index === INSTRUMENT_TABS.length - 1 ? 'rounded-r-md' : 'border-r border-slate-200'
                       } ${tab === tabItem.id ? 'bg-green-600 text-black border-green-600' : 'bg-slate-50 text-black hover:bg-slate-100'}`}
@@ -1258,9 +1332,16 @@ export default function LiveMarketPage() {
                         <p className="text-sm font-medium text-slate-400">No sectors in this group.</p>
                       ) : (
                         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                           {typedChanges.map(({ sectorName, chgValue }) => {
                             const mapped = indexForSector(sectorName);
                             const adding = busyKey === mapped?.key;
+                            const rankList =
+                              sectorialRankings?.rankings?.[sectorName] ??
+                              (mapped?.key ? sectorialRankings?.rankings?.[mapped.key] : undefined) ??
+                              Object.entries(sectorialRankings?.rankings ?? {}).find(
+                                ([k]) => compactIndexName(k) === compactIndexName(sectorName) || (mapped?.key && compactIndexName(k) === compactIndexName(mapped.key)),
+                              )?.[1];
                             return (
                               <button
                                 key={sectorName}
@@ -1268,14 +1349,50 @@ export default function LiveMarketPage() {
                                 disabled={busyKey !== null}
                                 onClick={() => addSectorIndex(sectorName)}
                                 title={mapped ? (isIndexLive(mapped) ? `View ${mapped.name} stocks` : `Add ${mapped.name}`) : `No mapping for ${sectorName}. Add it manually.`}
-                                className={`flex min-h-20 items-center justify-between gap-3 rounded-xl border-2 ${blockBorder} ${blockBackground} px-4 py-4 text-left transition hover:-translate-y-0.5 hover:shadow-md disabled:opacity-60`}
+                                className={`flex min-h-28 flex-col justify-between gap-2.5 rounded-xl border-2 ${blockBorder} ${blockBackground} px-4 py-3.5 text-left transition hover:-translate-y-0.5 hover:shadow-md disabled:opacity-60`}
                               >
-                                <span className="min-w-0 truncate text-base font-bold text-black">
-                                  {adding ? 'Adding…' : sectorName}
-                                </span>
-                                <span className="shrink-0 text-lg font-extrabold tabular-nums text-black">
-                                  {chgValue > 0 ? '+' : ''}{chgValue.toFixed(2)}%
-                                </span>
+                                <div className="flex w-full items-center justify-between gap-3">
+                                  <span className="min-w-0 truncate text-base font-bold text-black">
+                                    {adding ? 'Adding…' : sectorName}
+                                  </span>
+                                  <span className="shrink-0 text-lg font-extrabold tabular-nums text-black">
+                                    {chgValue > 0 ? '+' : ''}{chgValue.toFixed(2)}%
+                                  </span>
+                                </div>
+                                {rankList && rankList.length > 0 && (
+                                  <div className="flex w-full items-center overflow-x-auto pt-1">
+                                    {Array.from({ length: 10 }, (_, i) => {
+                                      const entry = rankList[i];
+                                      const iso = sectorialRankings?.snapshotTimes?.[i];
+                                      const tip = iso ? `${formatIstMinute(iso)} IST` : `Minute ${i + 1}`;
+                                      return (
+                                        <div key={`${sectorName}-rank-slot-${i}`} className="flex items-center">
+                                          {entry === undefined ? (
+                                            <span className="inline-flex h-9 w-10 shrink-0 rounded-md border border-slate-300/80 bg-white/40" />
+                                          ) : (
+                                            <span
+                                              title={`${tip} · ${entry.percentage > 0 ? '+' : ''}${entry.percentage.toFixed(2)}%`}
+                                              className={`inline-flex h-9 min-w-10 shrink-0 flex-col items-center justify-center rounded-md px-1 text-[10px] font-extrabold leading-tight tabular-nums text-white shadow-sm ${
+                                                entry.rank > 0 ? 'bg-emerald-600' : 'bg-rose-600'
+                                              }`}
+                                            >
+                                              <span>{entry.rank}</span>
+                                              <span className="my-0.5 h-px w-full bg-white/40" />
+                                              <span className="text-[9px] font-bold">
+                                                {entry.percentage > 0 ? '+' : ''}{entry.percentage.toFixed(2)}%
+                                              </span>
+                                            </span>
+                                          )}
+                                          {i < 9 && (
+                                            <span className="px-0.5 text-xs font-extrabold leading-none text-slate-700 select-none" aria-hidden="true">
+                                              →
+                                            </span>
+                                          )}
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                )}
                               </button>
                             );
                           })}
@@ -1656,7 +1773,7 @@ export default function LiveMarketPage() {
                   <InstrumentKindTabs
                     tab={tab}
                     onChange={(next) => {
-                      setTab(next);
+                      updateTab(next);
                       setSearch('');
                     }}
                   />
