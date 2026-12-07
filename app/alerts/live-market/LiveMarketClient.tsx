@@ -1331,7 +1331,6 @@ export default function LiveMarketPage() {
                       {typedChanges.length === 0 ? (
                         <p className="text-sm font-medium text-slate-400">No sectors in this group.</p>
                       ) : (
-                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                           {typedChanges.map(({ sectorName, chgValue }) => {
                             const mapped = indexForSector(sectorName);
