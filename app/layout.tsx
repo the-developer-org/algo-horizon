@@ -31,6 +31,12 @@ function LayoutContent({ children }: Readonly<{ children: React.ReactNode }>) {
   const isAuthPage = (pathname?.startsWith('/auth')) ?? false;
 
   useEffect(() => {
+    void import('@/lib/store/analyticsTokenSlice').then(({ getOrFetchAnalyticsToken }) =>
+      getOrFetchAnalyticsToken().catch(() => { }),
+    );
+  }, []);
+
+  useEffect(() => {
     const checkAuth = () => {
       if (process.env.NEXT_PUBLIC_SKIP_AUTH === 'true') {
         setAuthStatus('authenticated');

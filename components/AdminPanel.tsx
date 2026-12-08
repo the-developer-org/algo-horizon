@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from 'react';
+import Link from 'next/link';
 import toast from 'react-hot-toast';
 
 export const AdminPanel: React.FC = () => {
@@ -11,7 +12,7 @@ export const AdminPanel: React.FC = () => {
 
   const handleFetchToken = async () => {
     setIsFetchingToken(true);
-    const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:8090';
+    const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL ;
     try {
       fetch(`${backendUrl}/api/selenium/start`, {
         method: 'GET',
@@ -28,7 +29,7 @@ export const AdminPanel: React.FC = () => {
   };
 
   const checkHealthStatus = async (): Promise<boolean> => {
-    const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:8090';
+    const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL ;
 
     try {
       const response = await fetch(`${backendUrl}/api/admin/health-check/check`);
@@ -82,7 +83,7 @@ export const AdminPanel: React.FC = () => {
       return;
     }
 
-    const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:8090';
+    const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL ;
 
     try {
       setIsRedeploying(true);
@@ -181,10 +182,23 @@ export const AdminPanel: React.FC = () => {
         </div>
         
         <div className="min-h-[100vh] flex-1 rounded-xl bg-muted/50 p-4">
-          <div className="text-center py-20">
+          <div className="text-center py-12">
             <h2 className="text-xl font-semibold text-gray-900 mb-4">Welcome to Admin Panel</h2>
-            <p className="text-gray-400 mb-4">Select an option from the sidebar to get started</p>
-            <p className="text-sm text-gray-500">This is your clean slate for building admin functionality</p>
+            <p className="text-gray-400 mb-6">Select an option below or from the sidebar to get started</p>
+            <div className="mx-auto flex max-w-md flex-wrap justify-center gap-3">
+              <Link
+                href="/admin/index-fav-mapping"
+                className="rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-700"
+              >
+                Index Fav Mapping
+              </Link>
+              <Link
+                href="/admin/actions"
+                className="rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50"
+              >
+                Admin Actions
+              </Link>
+            </div>
           </div>
         </div>
       </div>

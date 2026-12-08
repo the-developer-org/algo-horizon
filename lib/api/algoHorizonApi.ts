@@ -124,7 +124,7 @@ export const algoHorizonApi = {
 
     fetchPhoneMapping: async () => {
         try {
-            const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:8090';
+            const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL ;
             const response = await fetch(`${backendUrl}/api/user/get-all-users-phone-mapping`);
             
             if (response.ok) {

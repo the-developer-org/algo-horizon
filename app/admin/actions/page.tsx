@@ -978,16 +978,10 @@ export default function AdminActionsPage() {
 
   const handleFetchAnalyticsToken = async () => {
     setIsFetchingToken(true);
-    const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:8090';
     try {
-      const response = await fetch(`${backendUrl}/api/admin/get-analytics-token`, {
-        method: 'POST',
-      });
-      const text = (await response.text()).trim().replace(/^"|"$/g, '');
-      if (!response.ok || !text || /no valid token/i.test(text)) {
-        throw new Error(text || 'No analytics token found');
-      }
-      setFetchedToken(text);
+      const { getOrFetchAnalyticsToken } = await import('@/lib/store/analyticsTokenSlice');
+      const token = await getOrFetchAnalyticsToken();
+      setFetchedToken(token.replace(/^Bearer\s+/i, ''));
       toast.success('Analytics token fetched successfully!');
     } catch (err: any) {
       console.error('Fetch token failed:', err);
@@ -1089,7 +1083,7 @@ export default function AdminActionsPage() {
 
   // Health check function
   const checkHealthStatus = async (): Promise<boolean> => {
-    const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:8090';
+    const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL ;
 
     try {
       const response = await axios.get(`${backendUrl}/api/admin/health-check/check`, {
@@ -1219,7 +1213,7 @@ export default function AdminActionsPage() {
                   const confirmed = window.confirm('Are you sure you want to redeploy the server? This may cause downtime.');
                   if (!confirmed) return;
                   
-                  const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:8090';
+                  const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL ;
 
                   try {
                     setIsRedeploying(true);

@@ -3,7 +3,7 @@ import { NextRequest } from 'next/server';
 export async function GET(request: NextRequest) {
   // Connect to the actual Spring Boot backend SSE endpoint
   // Replace with your actual backend URL
-  const baseUrl = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:8090';
+  const baseUrl = process.env.NEXT_PUBLIC_BACKEND_URL || '';
   const backendUrl = `${baseUrl.replace(/\/$/, '')}/api/socket/stream/ltp`;
 
   try {

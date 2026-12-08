@@ -1214,7 +1214,7 @@ export default function NexusOptionsPage() {
         setIsLoadingFunds(prev => ({ ...prev, [account]: true }));
 
         try {
-            const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:8090';
+            const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL ;
             const response = await fetch(`${backendUrl}/api/upstox/user/get-funds?phoneNumber=${phoneNumber}`);
             if (response.ok) {
                 const data = await response.json();

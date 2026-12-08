@@ -13,7 +13,7 @@ interface ApiEndpoint {
 
 const ENDPOINTS: ApiEndpoint[] = [
   { id: 'health', method: 'GET', path: '/api/health-check/check', label: 'Health Check', category: 'Admin' },
-  { id: 'analytics-token', method: 'GET', path: '/api/admin/get-analytics-token', label: 'Get Analytics Token', category: 'Admin' },
+  { id: 'analytics-token', method: 'POST', path: '/api/admin/get-analytics-token', label: 'Get Analytics Token', category: 'Admin' },
   { id: 'market-holidays', method: 'GET', path: '/api/admin/market-holidays', label: 'Market Holidays', category: 'Admin' },
   { id: 'redeploy', method: 'POST', path: '/api/admin/redeploy', label: 'Redeploy Backend', category: 'Admin' },
   { id: 'selenium-start', method: 'POST', path: '/api/selenium/start', label: 'Start Selenium', category: 'Admin' },
@@ -44,7 +44,7 @@ interface CallResult {
 }
 
 export default function ApiCallsPage() {
-  const backendBase = (process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:8090').replace(/\/$/, '');
+  const backendBase = process.env.NEXT_PUBLIC_BACKEND_URL
   const [search, setSearch] = useState('');
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const [results, setResults] = useState<Record<string, CallResult>>({});

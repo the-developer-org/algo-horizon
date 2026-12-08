@@ -3,6 +3,7 @@ import { persistStore, persistReducer } from 'redux-persist';
 import analysisReducer from './analysisSlice';
 import instrumentsReducer from './instrumentsSlice';
 import usersReducer from './usersSlice';
+import analyticsTokenReducer from './analyticsTokenSlice';
 
 const createNoopStorage = () => ({
   getItem: async () => null,
@@ -33,15 +34,23 @@ const usersPersistConfig = {
   whitelist: ['users', 'lastFetchedAt'],
 };
 
+const analyticsTokenPersistConfig = {
+  key: 'analytics-token-cache',
+  storage,
+  whitelist: ['token', 'lastFetchedAt'],
+};
+
 const persistedReducer = persistReducer(persistConfig, analysisReducer);
 const persistedInstrumentsReducer = persistReducer(instrumentsPersistConfig, instrumentsReducer);
 const persistedUsersReducer = persistReducer(usersPersistConfig, usersReducer);
+const persistedAnalyticsTokenReducer = persistReducer(analyticsTokenPersistConfig, analyticsTokenReducer);
 
 export const store = configureStore({
   reducer: {
     analysis: persistedReducer,
     instruments: persistedInstrumentsReducer,
     users: persistedUsersReducer,
+    analyticsToken: persistedAnalyticsTokenReducer,
   },
   middleware: (getDefaultMiddleware) =>
     getDefaultMiddleware({

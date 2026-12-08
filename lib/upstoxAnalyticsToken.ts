@@ -1,4 +1,9 @@
 export async function getAnalyticsToken() {
+  if (typeof window !== 'undefined') {
+    const { getOrFetchAnalyticsToken } = await import('@/lib/store/analyticsTokenSlice');
+    return getOrFetchAnalyticsToken();
+  }
+
   const backend = (process.env.NEXT_PUBLIC_BACKEND_URL || '').replace(/\/$/, '');
   if (!backend) {
     throw new Error('Backend URL is not configured');

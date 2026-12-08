@@ -86,9 +86,7 @@ function monthFromDate(ddMmYyyy: string, fallback: number): number {
 }
 
 export default function ManualPnlPage() {
-  const backendBase = (
-    process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:8090'
-  ).replace(/\/$/, '');
+  const backendBase = process.env.NEXT_PUBLIC_BACKEND_URL 
 
   const [month, setMonth] = useState<10 | 11>(10);
 
