@@ -74,6 +74,7 @@ interface SectorialRankingEntry {
 interface SectorialRankingResponse {
   date: string;
   minutesRecorded: number;
+  isDataFresh?: boolean;
   snapshotTimes: string[];
   rankings: Record<string, SectorialRankingEntry[]>;
 }
@@ -610,9 +611,13 @@ export default function LiveMarketPage() {
     const loadRankings = async () => {
       try {
         const res = await fetch(`${backendBase}/api/tredcode/rankings`, { cache: 'no-store' });
+        if (res.status === 404) {
+          if (active) setSectorialRankings(null);
+          return;
+        }
         if (!res.ok) return;
         const data = (await res.json()) as SectorialRankingResponse;
-        if (active && data && typeof data === 'object' && data.rankings) {
+        if (active && data && typeof data === 'object') {
           setSectorialRankings(data);
         }
       } catch {
@@ -1335,12 +1340,19 @@ export default function LiveMarketPage() {
                           {typedChanges.map(({ sectorName, chgValue }) => {
                             const mapped = indexForSector(sectorName);
                             const adding = busyKey === mapped?.key;
-                            const rankList =
-                              sectorialRankings?.rankings?.[sectorName] ??
-                              (mapped?.key ? sectorialRankings?.rankings?.[mapped.key] : undefined) ??
-                              Object.entries(sectorialRankings?.rankings ?? {}).find(
-                                ([k]) => compactIndexName(k) === compactIndexName(sectorName) || (mapped?.key && compactIndexName(k) === compactIndexName(mapped.key)),
-                              )?.[1];
+                            const rankingsFresh = Boolean(
+                              sectorialRankings &&
+                              sectorialRankings.isDataFresh !== false &&
+                              sectorialRankings.minutesRecorded > 0 &&
+                              (sectorialRankings.snapshotTimes?.length ?? 0) > 0,
+                            );
+                            const rankList = rankingsFresh
+                              ? (sectorialRankings?.rankings?.[sectorName] ??
+                                (mapped?.key ? sectorialRankings?.rankings?.[mapped.key] : undefined) ??
+                                Object.entries(sectorialRankings?.rankings ?? {}).find(
+                                  ([k]) => compactIndexName(k) === compactIndexName(sectorName) || (mapped?.key && compactIndexName(k) === compactIndexName(mapped.key)),
+                                )?.[1])
+                              : undefined;
                             return (
                               <button
                                 key={sectorName}
@@ -1358,7 +1370,11 @@ export default function LiveMarketPage() {
                                     {chgValue > 0 ? '+' : ''}{chgValue.toFixed(2)}%
                                   </span>
                                 </div>
-                                {rankList && rankList.length > 0 && (
+                                {!rankingsFresh ? (
+                                  <div className="pt-1 text-[11px] font-bold text-slate-500">
+                                    ✕ Data not available yet
+                                  </div>
+                                ) : rankList && rankList.length > 0 && (
                                   <div className="flex w-full items-center overflow-x-auto pt-1">
                                     {Array.from({ length: 10 }, (_, i) => {
                                       const entry = rankList[i];
