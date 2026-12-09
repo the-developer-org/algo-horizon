@@ -1510,7 +1510,6 @@ export default function LiveMarketPage() {
                 ? streamCandles
                 : gapInfo?.candles ?? [];
               const displayCandles = rawCandles.length > 3 ? rawCandles.slice(-3) : rawCandles;
-              const hasUnreliable = streamCandles?.some((c) => c.reliable === false);
               const color = change === undefined ? 'text-gray-700' : change >= 0 ? 'text-green-600' : 'text-red-600';
               const border = change === undefined ? 'border-slate-200' : change >= 0 ? 'border-emerald-200' : 'border-rose-200';
               const target = alert?.targetPrice || levels[key]?.targetPrice;
@@ -1580,11 +1579,6 @@ export default function LiveMarketPage() {
                     </div>
                     {displayCandles.length > 0 && (
                       <div className="mt-5 border-y-2 border-slate-300 py-3">
-                        {hasUnreliable && (
-                          <div className="mb-2 flex items-center justify-center gap-1.5 rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800">
-                            <span>⚠ Missed ticks during interval</span>
-                          </div>
-                        )}
                         <div className={`grid gap-3 ${displayCandles.length === 1 ? 'grid-cols-1' : displayCandles.length === 2 ? 'grid-cols-2' : 'grid-cols-3'}`}>
                           {displayCandles.map((candle) => {
                             const up = candle.close >= candle.open;

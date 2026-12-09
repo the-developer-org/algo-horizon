@@ -1,14 +1,15 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { LiveCandle, LiveCandleUpdateMessage } from '@/types/liveCandle';
+import { CandlePoint, LiveCandleUpdateMessage } from '@/types/liveCandle';
 import { useMarketDataStatus, useStompTopicMessages } from './useMarketData';
 import { RawMessage } from '@/lib/marketDataSocket';
 
 export type CandleGlowType = 'high-up' | 'low-down' | 'close-up' | 'close-down';
 
-export interface EnrichedLiveCandle extends LiveCandle {
-  label: string; // e.g. "09:15", "09:20", "09:25"
+export interface EnrichedLiveCandle extends CandlePoint {
+  instrumentKey: string;
+  label: string; // e.g. "9:15", "9:20", "9:25"
   lastGlow?: CandleGlowType;
   lastGlowTimestamp?: number;
 }
@@ -18,7 +19,6 @@ function normalizeKey(key: string): string {
 }
 
 function formatLabel(startTime: string): string {
-  // startTime is formatted as "09:15:00" -> extract "09:15"
   const parts = startTime.split(':');
   if (parts.length >= 2) {
     return `${Number(parts[0])}:${parts[1]}`;
@@ -26,7 +26,6 @@ function formatLabel(startTime: string): string {
   return startTime;
 }
 
-// Checks if candle matches RAIN INDUSTRIES LIMITED either by instrument key or registered name mapping
 function matchesRain(instrumentKey: string, names?: Record<string, string>): boolean {
   if (!instrumentKey) return false;
   const upperKey = instrumentKey.toUpperCase();
@@ -39,62 +38,62 @@ function matchesRain(instrumentKey: string, names?: Record<string, string>): boo
 }
 
 /**
- * Manages 5-minute real-time candles (09:15, 09:20, 09:25) from backend stream and snapshot.
+ * Manages 5-minute real-time candles from backend stream (/topic/candles) and snapshot (/api/candles/snapshot).
  */
 export function useLiveCandles(backendBase: string, enabled = true, names?: Record<string, string>) {
-  // Map of normalizedKey -> array of EnrichedLiveCandle sorted by startTime
   const [candlesByInstrument, setCandlesByInstrument] = useState<Record<string, EnrichedLiveCandle[]>>({});
   const candlesRef = useRef<Record<string, Record<string, EnrichedLiveCandle>>>({});
   const { status: socketStatus } = useMarketDataStatus(enabled);
 
-  const applyCandleList = useCallback((list: LiveCandle[]) => {
-    if (!Array.isArray(list) || list.length === 0) return;
+  const applyCandleMap = useCallback((candleMapByInstrument: Record<string, CandlePoint[]>) => {
+    if (!candleMapByInstrument || typeof candleMapByInstrument !== 'object') return;
     const now = Date.now();
     let hasChanges = false;
     const currentStore = candlesRef.current;
 
-    for (const rawCandle of list) {
-      if (!rawCandle?.instrumentKey || !rawCandle?.startTime) continue;
-      const key = normalizeKey(rawCandle.instrumentKey);
+    for (const [rawKey, candleList] of Object.entries(candleMapByInstrument)) {
+      if (!rawKey || !Array.isArray(candleList)) continue;
+      const key = normalizeKey(rawKey);
       if (!currentStore[key]) {
         currentStore[key] = {};
       }
 
-      const existing = currentStore[key][rawCandle.startTime];
-      let glow: CandleGlowType | undefined = existing?.lastGlow;
-      let glowTimestamp = existing?.lastGlowTimestamp;
+      for (const rawCandle of candleList) {
+        if (!rawCandle?.startTime) continue;
+        const existing = currentStore[key][rawCandle.startTime];
+        let glow: CandleGlowType | undefined = existing?.lastGlow;
+        let glowTimestamp = existing?.lastGlowTimestamp;
 
-      if (existing) {
-        if (rawCandle.high > existing.high) {
-          glow = 'high-up';
-          glowTimestamp = now;
-        } else if (rawCandle.low < existing.low) {
-          glow = 'low-down';
-          glowTimestamp = now;
-        } else if (rawCandle.close > existing.close) {
-          glow = 'close-up';
-          glowTimestamp = now;
-        } else if (rawCandle.close < existing.close) {
-          glow = 'close-down';
-          glowTimestamp = now;
+        if (existing) {
+          if (rawCandle.high > existing.high) {
+            glow = 'high-up';
+            glowTimestamp = now;
+          } else if (rawCandle.low < existing.low) {
+            glow = 'low-down';
+            glowTimestamp = now;
+          } else if (rawCandle.close > existing.close) {
+            glow = 'close-up';
+            glowTimestamp = now;
+          } else if (rawCandle.close < existing.close) {
+            glow = 'close-down';
+            glowTimestamp = now;
+          }
         }
-      }
 
-      // The Java backend 1M rollup engine computes exact Open, High, Low, Close, Volume, and tradeCount (1..5 bars)
-      currentStore[key][rawCandle.startTime] = {
-        ...rawCandle,
-        instrumentKey: key,
-        label: formatLabel(rawCandle.startTime),
-        lastGlow: glow,
-        lastGlowTimestamp: glowTimestamp,
-      };
-      hasChanges = true;
+        currentStore[key][rawCandle.startTime] = {
+          ...rawCandle,
+          instrumentKey: key,
+          label: formatLabel(rawCandle.startTime),
+          lastGlow: glow,
+          lastGlowTimestamp: glowTimestamp,
+        };
+        hasChanges = true;
+      }
     }
 
     if (hasChanges) {
       const nextState: Record<string, EnrichedLiveCandle[]> = {};
       for (const [k, candleMap] of Object.entries(currentStore)) {
-        // Keep the latest 3 candles (e.g. 09:15, 09:20, 09:25; then at 09:30 it shifts to 09:20, 09:25, 09:30)
         const sorted = Object.values(candleMap).sort((a, b) => a.startTime.localeCompare(b.startTime));
         nextState[k] = sorted.length > 3 ? sorted.slice(-3) : sorted;
       }
@@ -102,36 +101,34 @@ export function useLiveCandles(backendBase: string, enabled = true, names?: Reco
     }
   }, []);
 
-  // Fetch initial snapshot on mount or socket reconnect
   const fetchSnapshot = useCallback(async () => {
     if (!backendBase) return;
     try {
-      const res = await fetch(`${backendBase}/api/candles/snapshot`);
+      const res = await fetch(`${backendBase}/api/candles/snapshot`, { cache: 'no-store' });
       if (!res.ok) {
         console.warn(`Could not fetch candles snapshot: ${res.status}`);
         return;
       }
-      const data = await res.json();
-      if (Array.isArray(data)) {
-        const rainCandles = data.filter((c: LiveCandle) => matchesRain(c.instrumentKey, names));
-        if (rainCandles.length > 0) {
-          console.log('[RAIN SNAPSHOT CANDLES]', rainCandles);
+      const data = (await res.json()) as Record<string, CandlePoint[]>;
+      if (data && typeof data === 'object' && !Array.isArray(data)) {
+        for (const [k, list] of Object.entries(data)) {
+          if (matchesRain(k, names)) {
+            console.log('[RAIN SNAPSHOT CANDLES]', k, list);
+          }
         }
-        applyCandleList(data);
+        applyCandleMap(data);
       }
     } catch (e) {
       console.warn('Failed to load /api/candles/snapshot:', e);
     }
-  }, [backendBase, applyCandleList, names]);
+  }, [backendBase, applyCandleMap, names]);
 
-  // Initial load
   useEffect(() => {
     if (enabled) {
       void fetchSnapshot();
     }
   }, [enabled, fetchSnapshot]);
 
-  // Re-fetch snapshot when reconnecting
   const prevStatus = useRef(socketStatus);
   useEffect(() => {
     if (prevStatus.current !== 'connected' && socketStatus === 'connected' && enabled) {
@@ -140,23 +137,25 @@ export function useLiveCandles(backendBase: string, enabled = true, names?: Reco
     prevStatus.current = socketStatus;
   }, [socketStatus, enabled, fetchSnapshot]);
 
-  // Handle incoming STOMP message on /topic/candles
   const onCandleMessage = useCallback((raw: RawMessage) => {
     if (typeof raw !== 'string') return;
     try {
       const payload = JSON.parse(raw) as LiveCandleUpdateMessage;
-      if (payload && Array.isArray(payload.candles)) {
-        for (const c of payload.candles) {
-          if (matchesRain(c.instrumentKey, names)) {
-            console.log(`[RAIN CANDLE TICK] ${c.instrumentKey} ${c.startTime}->${c.endTime} O:${c.open} H:${c.high} L:${c.low} C:${c.close} Vol:${c.volume} complete:${c.complete}`);
+      if (payload && payload.candles && typeof payload.candles === 'object' && !Array.isArray(payload.candles)) {
+        for (const [k, list] of Object.entries(payload.candles)) {
+          if (matchesRain(k, names) && Array.isArray(list)) {
+            for (const c of list) {
+              console.log(`[RAIN CANDLE TICK] ${k} ${c.startTime}->${c.endTime} O:${c.open} H:${c.high} L:${c.low} C:${c.close} Vol:${c.volume} complete:${c.complete}`);
+            }
           }
         }
-        applyCandleList(payload.candles);
+        applyCandleMap(payload.candles);
+        void fetchSnapshot();
       }
     } catch (err) {
       console.warn('Error parsing /topic/candles message:', err);
     }
-  }, [applyCandleList, names]);
+  }, [applyCandleMap, fetchSnapshot, names]);
 
   useStompTopicMessages('/topic/candles', onCandleMessage, enabled);
 
