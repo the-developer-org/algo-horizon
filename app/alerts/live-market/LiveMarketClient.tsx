@@ -595,6 +595,7 @@ export default function LiveMarketPage() {
   const [sectorialRankings, setSectorialRankings] = useState<SectorialRankingResponse | null>(null);
   const candleScrollPositionsRef = useRef<Record<string, number>>({});
   const candleCountRef = useRef<Record<string, number>>({});
+  const candleStripRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   // Names from the instrument key mapping (name -> key).
   useEffect(() => {
@@ -1586,9 +1587,26 @@ export default function LiveMarketPage() {
                       )}
                     </div>
                     {displayCandles.length > 0 && (
-                      <div className="mt-5 border-y-2 border-slate-300 py-3">
+                      <div className="relative mt-5 border-y-2 border-slate-300 py-3">
+                        <button
+                          type="button"
+                          aria-label="Scroll candles left"
+                          onClick={() => candleStripRefs.current[key]?.scrollBy({ left: -180, behavior: 'smooth' })}
+                          className="absolute left-0 top-1/2 z-10 flex h-7 w-5 -translate-y-1/2 items-center justify-center rounded-r-md border border-l-0 border-slate-300 bg-white/90 text-sm font-extrabold text-slate-700 shadow-sm hover:bg-slate-100"
+                        >
+                          ‹
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Scroll candles right"
+                          onClick={() => candleStripRefs.current[key]?.scrollBy({ left: 180, behavior: 'smooth' })}
+                          className="absolute right-0 top-1/2 z-10 flex h-7 w-5 -translate-y-1/2 items-center justify-center rounded-l-md border border-r-0 border-slate-300 bg-white/90 text-sm font-extrabold text-slate-700 shadow-sm hover:bg-slate-100"
+                        >
+                          ›
+                        </button>
                         <div
                           ref={(el) => {
+                            candleStripRefs.current[key] = el;
                             if (!el) return;
                             const prevCount = candleCountRef.current[key] ?? 0;
                             const currCount = displayCandles.length;
@@ -1606,7 +1624,7 @@ export default function LiveMarketPage() {
                           onScroll={(e) => {
                             candleScrollPositionsRef.current[key] = e.currentTarget.scrollLeft;
                           }}
-                          className="flex gap-3 overflow-x-auto pb-1"
+                          className="flex gap-3 overflow-x-auto px-4 pb-1"
                         >
                           {displayCandles.map((candle) => {
                             const up = candle.close >= candle.open;
