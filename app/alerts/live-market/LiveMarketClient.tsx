@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { toast } from 'react-hot-toast';
 import { useMarketDataMessages, useMarketDataStatus, useMarketFeedMessages, useMarketFeedStatus } from '@/hooks/useMarketData';
@@ -1051,7 +1051,7 @@ export default function LiveMarketPage() {
       setSample(typeof raw === 'string' ? raw.slice(0, 600) : `[binary ${raw.byteLength} bytes]`);
     }
     const data = extract(raw);
-    if (!data) { 
+    if (!data) {
       if (typeof raw !== 'string') setBinarySeen(true);
       return;
     }
@@ -1213,16 +1213,14 @@ export default function LiveMarketPage() {
                 {nseTime && (
                   <div
                     title={inWindow ? 'NSE Market Open (09:15 - 15:30 IST)' : 'NSE Market Closed'}
-                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1 font-mono text-base font-bold tabular-nums shadow-sm transition-colors ${
-                      inWindow
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1 font-mono text-base font-bold tabular-nums shadow-sm transition-colors ${inWindow
                         ? 'border-emerald-300 bg-emerald-50 text-emerald-700 shadow-emerald-500/10'
                         : 'border-rose-300 bg-rose-50 text-rose-700 shadow-rose-500/10'
-                    }`}
+                      }`}
                   >
                     <span
-                      className={`inline-block h-2 w-2 rounded-full ${
-                        inWindow ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'
-                      }`}
+                      className={`inline-block h-2 w-2 rounded-full ${inWindow ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'
+                        }`}
                     />
                     <span>{nseTime}</span>
                     <span className="text-[10px] font-extrabold uppercase tracking-wider opacity-75">
@@ -1389,9 +1387,8 @@ export default function LiveMarketPage() {
                                           ) : (
                                             <span
                                               title={`${tip} · ${entry.percentage > 0 ? '+' : ''}${entry.percentage.toFixed(2)}%`}
-                                              className={`inline-flex h-9 min-w-10 shrink-0 flex-col items-center justify-center rounded-md px-1 text-[10px] font-extrabold leading-tight tabular-nums text-white shadow-sm ${
-                                                entry.rank > 0 ? 'bg-emerald-600' : 'bg-rose-600'
-                                              }`}
+                                              className={`inline-flex h-9 min-w-10 shrink-0 flex-col items-center justify-center rounded-md px-1 text-[10px] font-extrabold leading-tight tabular-nums text-white shadow-sm ${entry.rank > 0 ? 'bg-emerald-600' : 'bg-rose-600'
+                                                }`}
                                             >
                                               <span>{entry.rank}</span>
                                               <span className="my-0.5 h-px w-full bg-white/40" />
@@ -1484,253 +1481,282 @@ export default function LiveMarketPage() {
           </div>
         ) : (
           <>
-          {tab === 'indexes' && selectedIndex && unmatchedRFactor.length > 0 && (
-            <section className="mb-4 rounded-2xl border border-amber-200 bg-white p-4 shadow-sm" aria-label="Unmatched R factor">
-              <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-                <h2 className="text-sm font-extrabold tracking-tight text-slate-900">Unmatched R factor</h2>
-                <span className="text-xs font-semibold text-slate-500">
-                  {unmatchedRFactor.length} with no company match · {selectedIndex}
-                </span>
-              </div>
-              <div className="grid grid-cols-4 gap-3">
-                {unmatchedRFactor.map(({ symbol, value, indexName }) => (
-                  <div key={`${indexName}-${symbol}`} className="min-w-0 rounded-xl border border-slate-200 bg-slate-50 px-3 py-3">
-                    <div className="truncate text-sm font-bold text-slate-800" title={symbol}>{symbol}</div>
-                    <div className={`mt-1 text-sm font-extrabold tabular-nums ${value >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
-                      {value >= 0 ? '+' : ''}{value.toFixed(2)}
+            {tab === 'indexes' && selectedIndex && unmatchedRFactor.length > 0 && (
+              <section className="mb-4 rounded-2xl border border-amber-200 bg-white p-4 shadow-sm" aria-label="Unmatched R factor">
+                <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+                  <h2 className="text-sm font-extrabold tracking-tight text-slate-900">Unmatched R factor</h2>
+                  <span className="text-xs font-semibold text-slate-500">
+                    {unmatchedRFactor.length} with no company match · {selectedIndex}
+                  </span>
+                </div>
+                <div className="grid grid-cols-4 gap-3">
+                  {unmatchedRFactor.map(({ symbol, value, indexName }) => (
+                    <div key={`${indexName}-${symbol}`} className="min-w-0 rounded-xl border border-slate-200 bg-slate-50 px-3 py-3">
+                      <div className="truncate text-sm font-bold text-slate-800" title={symbol}>{symbol}</div>
+                      <div className={`mt-1 text-sm font-extrabold tabular-nums ${value >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                        {value >= 0 ? '+' : ''}{value.toFixed(2)}
+                      </div>
                     </div>
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
-            {rows.map(([key, q]) => {
-              const change = q.ltp !== undefined && q.cp ? q.ltp - q.cp : undefined;
-              const pct = change !== undefined && q.cp ? (change / q.cp) * 100 : undefined;
-              const alert = alertFor(key);
-              const gapKey = normalizeKey(alert?.instrumentKey ?? key);
-              const gapInfo = gapByInstrument[gapKey] ?? gapByInstrument[gapKey.split('|').pop() ?? ''];
-              const gapPercent = gapInfo?.gapPercent;
-              
-              const streamCandles = useLiveCandleSocket
-                ? liveCandlesMap[gapKey] ?? liveCandlesMap[key] ?? liveCandlesMap[gapKey.split('|').pop() ?? '']
-                : undefined;
-              const displayCandles = streamCandles && streamCandles.length > 0
-                ? streamCandles
-                : gapInfo?.candles ?? [];
-              const color = change === undefined ? 'text-gray-700' : change >= 0 ? 'text-green-600' : 'text-red-600';
-              const border = change === undefined ? 'border-slate-200' : change >= 0 ? 'border-emerald-200' : 'border-rose-200';
-              const target = alert?.targetPrice || levels[key]?.targetPrice;
-              const entry = alert?.entryPrice || levels[key]?.entryPrice;
-              const sl = alert?.stopLoss || levels[key]?.stopLoss;
-              const isIndex = key.includes('NIFTY');
-              const canDelete = !isIndex;
-              const param3 = param3ForCompany(stocksForIndex(indexParameterMap, selectedIndex), nameOf(key) ?? '');
-              return (
-                <div
-                  key={key}
-                  className={`group relative overflow-hidden rounded-2xl border ${border} bg-white p-5 shadow-[0_5px_20px_rgba(15,23,42,0.05)] transition duration-200 hover:-translate-y-1 hover:shadow-[0_14px_32px_rgba(15,23,42,0.12)]`}
-                >
-                  <div className={`absolute inset-x-0 top-0 h-1 ${change === undefined ? 'bg-slate-200' : change >= 0 ? 'bg-gradient-to-r from-emerald-300 to-teal-500' : 'bg-gradient-to-r from-rose-300 to-red-500'}`} />
-                  {canDelete && (
-                    <button
-                      type="button"
-                      disabled={busyKey === key}
-                      onClick={() => alert && void removeInstrument(alert)}
-                      className="absolute right-3 top-3 z-10 rounded-md border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
-                    >
-                      {busyKey === key ? 'Deleting…' : 'Delete'}
-                    </button>
-                  )}
-                  {/* key=updatedAt restarts the flash animation on every tick */}
+                  ))}
+                </div>
+              </section>
+            )}
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+              {rows.map(([key, q]) => {
+                const change = q.ltp !== undefined && q.cp ? q.ltp - q.cp : undefined;
+                const pct = change !== undefined && q.cp ? (change / q.cp) * 100 : undefined;
+                const alert = alertFor(key);
+                const gapKey = normalizeKey(alert?.instrumentKey ?? key);
+                const gapInfo = gapByInstrument[gapKey] ?? gapByInstrument[gapKey.split('|').pop() ?? ''];
+                const gapPercent = gapInfo?.gapPercent;
+
+                const streamCandles = useLiveCandleSocket
+                  ? liveCandlesMap[gapKey] ?? liveCandlesMap[key] ?? liveCandlesMap[gapKey.split('|').pop() ?? '']
+                  : undefined;
+                const displayCandles = streamCandles && streamCandles.length > 0
+                  ? streamCandles
+                  : gapInfo?.candles ?? [];
+                const candleStreaks = displayCandles.reduce<Array<{ up: boolean; count: number }>>((acc, candle, idx) => {
+                  const up = candle.close >= candle.open;
+                  const prev = acc[idx - 1];
+                  const count = prev && prev.up === up ? prev.count + 1 : 1;
+                  acc.push({ up, count });
+                  return acc;
+                }, []);
+                const color = change === undefined ? 'text-gray-700' : change >= 0 ? 'text-green-600' : 'text-red-600';
+                const border = change === undefined ? 'border-slate-200' : change >= 0 ? 'border-emerald-200' : 'border-rose-200';
+                const target = alert?.targetPrice || levels[key]?.targetPrice;
+                const entry = alert?.entryPrice || levels[key]?.entryPrice;
+                const sl = alert?.stopLoss || levels[key]?.stopLoss;
+                const isIndex = key.includes('NIFTY');
+                const canDelete = !isIndex;
+                const param3 = param3ForCompany(stocksForIndex(indexParameterMap, selectedIndex), nameOf(key) ?? '');
+                return (
                   <div
-                    key={q.updatedAt}
-                    className={`rounded-lg px-1 py-2 ${q.dir === 'up' ? 'lm-flash-up' : q.dir === 'down' ? 'lm-flash-down' : ''}`}
+                    key={key}
+                    className={`group relative overflow-hidden rounded-2xl border ${border} bg-white p-5 shadow-[0_5px_20px_rgba(15,23,42,0.05)] transition duration-200 hover:-translate-y-1 hover:shadow-[0_14px_32px_rgba(15,23,42,0.12)]`}
                   >
-                    <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 ${canDelete ? 'pr-16' : ''}`}>
-                      <div className="min-w-0 truncate text-sm font-bold tracking-wide text-slate-700">{nameOf(key) ?? key}</div>
-                      {!isIndex && (
-                        <a
-                          href={chartUrlForInstrument(normalizeKey(alert?.instrumentKey || key), {
-                            entry: entry || undefined,
-                            target: target || undefined,
-                            stopLoss: sl || undefined,
-                          })}
-                          target="_blank"
-                          rel="noreferrer"
+                    <div className={`absolute inset-x-0 top-0 h-1 ${change === undefined ? 'bg-slate-200' : change >= 0 ? 'bg-gradient-to-r from-emerald-300 to-teal-500' : 'bg-gradient-to-r from-rose-300 to-red-500'}`} />
+                    {canDelete && (
+                      <button
+                        type="button"
+                        disabled={busyKey === key}
+                        onClick={() => alert && void removeInstrument(alert)}
+                        className="absolute right-3 top-3 z-10 rounded-md border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                      >
+                        {busyKey === key ? 'Deleting…' : 'Delete'}
+                      </button>
+                    )}
+                    {/* key=updatedAt restarts the flash animation on every tick */}
+                    <div
+                      key={q.updatedAt}
+                      className={`rounded-lg px-1 py-2 ${q.dir === 'up' ? 'lm-flash-up' : q.dir === 'down' ? 'lm-flash-down' : ''}`}
+                    >
+                      <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 ${canDelete ? 'pr-16' : ''}`}>
+                        <div className="min-w-0 truncate text-sm font-bold tracking-wide text-slate-700">{nameOf(key) ?? key}</div>
+                        {!isIndex && (
+                          <a
+                            href={chartUrlForInstrument(normalizeKey(alert?.instrumentKey || key), {
+                              entry: entry || undefined,
+                              target: target || undefined,
+                              stopLoss: sl || undefined,
+                            })}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="shrink-0 text-[11px] font-bold text-cyan-700 underline underline-offset-2 hover:text-cyan-900"
+                          >
+                            Chart
+                          </a>
+                        )}
+                        <Link
+                          href={`/alerts/live-market/profile?${new URLSearchParams({ instrumentKey: normalizeKey(alert?.instrumentKey || key), name: nameOf(key) ?? key }).toString()}`}
                           className="shrink-0 text-[11px] font-bold text-cyan-700 underline underline-offset-2 hover:text-cyan-900"
                         >
-                          Chart
-                        </a>
-                      )}
-                      <Link
-                        href={`/alerts/live-market/profile?${new URLSearchParams({ instrumentKey: normalizeKey(alert?.instrumentKey || key), name: nameOf(key) ?? key }).toString()}`}
-                        className="shrink-0 text-[11px] font-bold text-cyan-700 underline underline-offset-2 hover:text-cyan-900"
-                      >
-                        Profile
-                      </Link>
-                    </div>
-                    {param3 !== undefined && (
-                      <div className={`mt-1 text-xs font-bold tabular-nums ${param3 >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
-                        R factor {param3 >= 0 ? '+' : ''}{param3.toFixed(2)}
+                          Profile
+                        </Link>
                       </div>
-                    )}
-                    <div className="mb-4 mt-5 flex items-end justify-between gap-2">
-                      <div className={`text-3xl font-extrabold tracking-tight tabular-nums ${color}`}>
-                        {q.ltp?.toFixed(2) ?? '—'}
-                      </div>
-                      {q.dir !== 'flat' && (
-                        <span className={`mb-1 rounded-md px-2 py-1 text-xs font-bold ${q.dir === 'up' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}>
-                          {q.dir === 'up' ? '▲ TICK UP' : '▼ TICK DOWN'}
-                        </span>
-                      )}
-                    </div>
-                    {displayCandles.length > 0 && (
-                      <div className="relative mt-5 border-y-2 border-slate-300 py-3">
-                        <button
-                          type="button"
-                          aria-label="Scroll 3 candles left"
-                          onClick={() => {
-                            const el = candleStripRefs.current[key];
-                            if (!el) return;
-                            const next = Math.max(0, el.scrollLeft - 276);
-                            el.scrollLeft = next;
-                            candleScrollPositionsRef.current[key] = next;
-                          }}
-                          className="absolute left-0 top-1/2 z-10 flex h-7 w-5 -translate-y-1/2 items-center justify-center rounded-r-md border border-l-0 border-slate-300 bg-white/90 text-sm font-extrabold text-slate-700 shadow-sm hover:bg-slate-100"
-                        >
-                          ‹
-                        </button>
-                        <button
-                          type="button"
-                          aria-label="Scroll 3 candles right"
-                          onClick={() => {
-                            const el = candleStripRefs.current[key];
-                            if (!el) return;
-                            const next = Math.min(el.scrollWidth - el.clientWidth, el.scrollLeft + 276);
-                            el.scrollLeft = next;
-                            candleScrollPositionsRef.current[key] = next;
-                          }}
-                          className="absolute right-0 top-1/2 z-10 flex h-7 w-5 -translate-y-1/2 items-center justify-center rounded-l-md border border-r-0 border-slate-300 bg-white/90 text-sm font-extrabold text-slate-700 shadow-sm hover:bg-slate-100"
-                        >
-                          ›
-                        </button>
-                        <div
-                          ref={(el) => {
-                            candleStripRefs.current[key] = el;
-                            if (!el) return;
-                            const prevCount = candleCountRef.current[key] ?? 0;
-                            const currCount = displayCandles.length;
-                            if (currCount > prevCount) {
-                              candleCountRef.current[key] = currCount;
-                              el.scrollLeft = el.scrollWidth;
-                              candleScrollPositionsRef.current[key] = el.scrollLeft;
-                              return;
-                            }
-                            const saved = candleScrollPositionsRef.current[key];
-                            if (saved !== undefined) {
-                              el.scrollLeft = saved;
-                            }
-                          }}
-                          onScroll={(e) => {
-                            candleScrollPositionsRef.current[key] = e.currentTarget.scrollLeft;
-                          }}
-                          className="flex gap-3 overflow-x-auto px-4 pb-1"
-                        >
-                          {displayCandles.map((candle) => {
-                            const up = candle.close >= candle.open;
-                            const tone = up ? 'text-green-700' : 'text-red-700';
-                            const ink = up ? 'bg-green-600' : 'bg-red-600';
-                            const frame = up ? 'border-green-700' : 'border-red-700';
-                            const isLive = 'complete' in candle && candle.complete === false;
-                            const enriched = candle as EnrichedLiveCandle;
-                            const lastGlow = enriched.lastGlow;
-                            const glowKey = enriched.lastGlowTimestamp ?? 0;
-                            const vol = 'volume' in candle && typeof candle.volume === 'number' ? candle.volume : undefined;
-
-                            const highFlashClass = lastGlow === 'high-up' ? 'candle-flash-high' : '';
-                            const lowFlashClass = lastGlow === 'low-down' ? 'candle-flash-low' : '';
-                            const boxFlashClass = lastGlow === 'close-up' ? 'candle-box-flash-up' : lastGlow === 'close-down' ? 'candle-box-flash-down' : '';
-
-                            const box = `mx-auto flex h-5 w-16 items-center justify-center rounded border text-center text-[11px] font-bold leading-none tabular-nums transition-all ${tone} ${frame} ${boxFlashClass}`;
-                            const topValue = up ? candle.close : candle.open;
-                            const bottomValue = up ? candle.open : candle.close;
-                            const ocPct = candle.open > 0 ? ((candle.close - candle.open) / candle.open) * 100 : undefined;
-                            return (
-                              <div key={`${candle.label}-${glowKey}`} className="w-20 shrink-0 pt-1">
-                                <div className={`${box} relative`}>
-                                  {candle.label}
-                                  {isLive && (
-                                    <span className="absolute -top-1 -right-1 flex h-2 w-2">
-                                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                                      <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-                                    </span>
-                                  )}
-                                </div>
-                                <div className={`${box} mb-4 mt-1`}>
-                                  {ocPct === undefined ? '—' : `${ocPct >= 0 ? '+' : ''}${ocPct.toFixed(2)}%`}
-                                </div>
-                                <div className={`mb-1 text-center text-[10px] font-bold leading-none tabular-nums transition-all ${tone} ${highFlashClass}`}>
-                                  {candle.high.toFixed(2)}
-                                </div>
-                                <div className={`relative flex h-32 justify-center ${tone}`}>
-                                  <div className="flex h-32 flex-col items-center">
-                                    <div className={`h-6 w-px ${ink}`} />
-                                    <div className={`h-20 w-3 rounded-[2px] ${ink}`} />
-                                    <div className={`h-6 w-px ${ink}`} />
-                                  </div>
-                                  <span className="absolute top-6 left-1/2 ml-2 -translate-y-1/2 text-[10px] font-bold leading-none tabular-nums">{topValue.toFixed(2)}</span>
-                                  <span className="absolute bottom-6 left-1/2 ml-2 translate-y-1/2 text-[10px] font-bold leading-none tabular-nums">{bottomValue.toFixed(2)}</span>
-                                </div>
-                                <div className={`mt-1 text-center text-[10px] font-bold leading-none tabular-nums transition-all ${tone} ${lowFlashClass}`}>
-                                  {candle.low.toFixed(2)}
-                                </div>
-                                <div className="mt-1.5 text-center text-[10px] font-bold leading-none tabular-nums text-slate-500">
-                                  Vol {formatVolume(vol)}
-                                </div>
-                              </div>
-                            );
-                          })}
+                      {param3 !== undefined && (
+                        <div className={`mt-1 text-xs font-bold tabular-nums ${param3 >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                          R factor {param3 >= 0 ? '+' : ''}{param3.toFixed(2)}
                         </div>
+                      )}
+                      <div className="mb-4 mt-5 flex items-end justify-between gap-2">
+                        <div className={`text-3xl font-extrabold tracking-tight tabular-nums ${color}`}>
+                          {q.ltp?.toFixed(2) ?? '—'}
+                        </div>
+                        {q.dir !== 'flat' && (
+                          <span className={`mb-1 rounded-md px-2 py-1 text-xs font-bold ${q.dir === 'up' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}>
+                            {q.dir === 'up' ? '▲ TICK UP' : '▼ TICK DOWN'}
+                          </span>
+                        )}
                       </div>
-                    )}
-                    {gapPercent !== undefined && gapPercent !== 0 ? (
-                      <div className={`mt-2 flex items-center justify-between border-b-2 border-slate-300 pb-2`}>
-                        <span className={`text-[11px] font-bold uppercase tracking-wide ${gapPercent >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
-                          {gapPercent >= 0 ? 'Gap up' : 'Gap down'}
-                        </span>
-                        <span className={`text-xs font-extrabold tabular-nums ${gapPercent >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
-                          {gapPercent >= 0 ? '+' : ''}{gapPercent.toFixed(2)}%
-                        </span>
-                      </div>
-                    ) : (
-                      <div className="mt-2 border-b-2 border-slate-300 pb-2 text-left text-[11px] font-bold uppercase tracking-wider text-gray-400">
-                        No price change
-                      </div>
-                    )}
-                    <div className="flex items-center justify-between border-b-2 border-slate-300 py-2">
-                      <span className="text-xs font-medium text-slate-400">DAY CHANGE</span>
-                      <span className={`text-sm font-bold tabular-nums ${color}`}>
-                        {change !== undefined && pct !== undefined ? `${change >= 0 ? '+' : ''}${change.toFixed(2)}  (${pct.toFixed(2)}%)` : '—'}
-                      </span>
-                    </div>
+                      {displayCandles.length > 0 && (
+                        <div className="relative mt-5 border-y-2 border-slate-300 py-3">
+                          <button
+                            type="button"
+                            aria-label="Scroll 3 candles left"
+                            onClick={() => {
+                              const el = candleStripRefs.current[key];
+                              if (!el) return;
+                              const next = Math.max(0, el.scrollLeft - 396);
+                              el.scrollLeft = next;
+                              candleScrollPositionsRef.current[key] = next;
+                            }}
+                            className="absolute left-0 top-1/2 z-10 flex h-7 w-5 -translate-y-1/2 items-center justify-center rounded-r-md border border-l-0 border-slate-300 bg-white/90 text-sm font-extrabold text-slate-700 shadow-sm hover:bg-slate-100"
+                          >
+                            ‹
+                          </button>
+                          <button
+                            type="button"
+                            aria-label="Scroll 3 candles right"
+                            onClick={() => {
+                              const el = candleStripRefs.current[key];
+                              if (!el) return;
+                              const next = Math.min(el.scrollWidth - el.clientWidth, el.scrollLeft + 396);
+                              el.scrollLeft = next;
+                              candleScrollPositionsRef.current[key] = next;
+                            }}
+                            className="absolute right-0 top-1/2 z-10 flex h-7 w-5 -translate-y-1/2 items-center justify-center rounded-l-md border border-r-0 border-slate-300 bg-white/90 text-sm font-extrabold text-slate-700 shadow-sm hover:bg-slate-100"
+                          >
+                            ›
+                          </button>
+                          <div
+                            ref={(el) => {
+                              candleStripRefs.current[key] = el;
+                              if (!el) return;
+                              const prevCount = candleCountRef.current[key] ?? 0;
+                              const currCount = displayCandles.length;
+                              if (currCount > prevCount) {
+                                candleCountRef.current[key] = currCount;
+                                el.scrollLeft = el.scrollWidth;
+                                candleScrollPositionsRef.current[key] = el.scrollLeft;
+                                return;
+                              }
+                              const saved = candleScrollPositionsRef.current[key];
+                              if (saved !== undefined) {
+                                el.scrollLeft = saved;
+                              }
+                            }}
+                            onScroll={(e) => {
+                              candleScrollPositionsRef.current[key] = e.currentTarget.scrollLeft;
+                            }}
+                            className="flex items-center gap-1.5 overflow-x-auto px-4 pb-1"
+                          >
+                            {displayCandles.map((candle, idx) => {
+                              const up = candle.close >= candle.open;
+                              const tone = up ? 'text-green-700' : 'text-red-700';
+                              const ink = up ? 'bg-green-600' : 'bg-red-600';
+                              const frame = up ? 'border-green-700' : 'border-red-700';
+                              const isLive = 'complete' in candle && candle.complete === false;
+                              const enriched = candle as EnrichedLiveCandle;
+                              const lastGlow = enriched.lastGlow;
+                              const glowKey = enriched.lastGlowTimestamp ?? 0;
+                              const vol = 'volume' in candle && typeof candle.volume === 'number' ? candle.volume : undefined;
+                              const streak = candleStreaks[idx];
 
-                    {(target || entry || sl) && (
-                      <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] font-semibold text-slate-500 border-b-2 pb-2 border-slate-300">
-                        <span className="text-green-600">T {target || '—'}</span>
-                        <span className="text-amber-600">E {entry || '—'}</span>
-                        <span className="text-red-600">SL {sl || '—'}</span>
+                              const highFlashClass = lastGlow === 'high-up' ? 'candle-flash-high' : '';
+                              const lowFlashClass = lastGlow === 'low-down' ? 'candle-flash-low' : '';
+                              const boxFlashClass = lastGlow === 'close-up' ? 'candle-box-flash-up' : lastGlow === 'close-down' ? 'candle-box-flash-down' : '';
+
+                              const box = `mx-auto flex h-5 w-16 items-center justify-center rounded border text-center text-[11px] font-bold leading-none tabular-nums transition-all ${tone} ${frame} ${boxFlashClass}`;
+                              const topValue = up ? candle.close : candle.open;
+                              const bottomValue = up ? candle.open : candle.close;
+                              const ocPct = candle.open > 0 ? ((candle.close - candle.open) / candle.open) * 100 : undefined;
+
+                              return (
+                                <Fragment key={`${candle.label}-${idx}`}>
+                                  {idx > 0 && streak && (
+                                    <div className="flex w-10 shrink-0 items-center justify-center self-center">
+                                      <span
+                                        title={
+                                          streak.count >= 2
+                                            ? `${streak.count} consecutive ${streak.up ? 'green' : 'red'} candles`
+                                            : `Next candle ${streak.up ? 'green' : 'red'}`
+                                        }
+                                        className={`inline-flex items-center justify-center whitespace-nowrap rounded-full border px-1.5 py-0.5 text-[10px] font-extrabold leading-none tabular-nums shadow-sm ${streak.up
+                                            ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
+                                            : 'border-rose-300 bg-rose-50 text-rose-700'
+                                          }`}
+                                      >
+                                        {streak.up ? '↗' : '↘'}
+                                        {streak.count >= 2 ? ` ${streak.count}x` : ''}
+                                      </span>
+                                    </div>
+                                  )}
+                                  <div key={`${candle.label}-${glowKey}`} className="w-20 shrink-0 pt-1">
+                                    <div className={`${box} relative`}>
+                                      {candle.label}
+                                      {isLive && (
+                                        <span className="absolute -top-1 -right-1 flex h-2 w-2">
+                                          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                                          <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className={`${box} mb-4 mt-1`}>
+                                      {ocPct === undefined ? '—' : `${ocPct >= 0 ? '+' : ''}${ocPct.toFixed(2)}%`}
+                                    </div>
+                                    <div className={`mb-1 text-center text-[10px] font-bold leading-none tabular-nums transition-all ${tone} ${highFlashClass}`}>
+                                      {candle.high.toFixed(2)}
+                                    </div>
+                                    <div className={`relative flex h-32 justify-center ${tone}`}>
+                                      <div className="flex h-32 flex-col items-center">
+                                        <div className={`h-6 w-px ${ink}`} />
+                                        <div className={`h-20 w-3 rounded-[2px] ${ink}`} />
+                                        <div className={`h-6 w-px ${ink}`} />
+                                      </div>
+                                      <span className="absolute top-6 left-1/2 ml-2 -translate-y-1/2 text-[10px] font-bold leading-none tabular-nums">{topValue.toFixed(2)}</span>
+                                      <span className="absolute bottom-6 left-1/2 ml-2 translate-y-1/2 text-[10px] font-bold leading-none tabular-nums">{bottomValue.toFixed(2)}</span>
+                                    </div>
+                                    <div className={`mt-1 text-center text-[10px] font-bold leading-none tabular-nums transition-all ${tone} ${lowFlashClass}`}>
+                                      {candle.low.toFixed(2)}
+                                    </div>
+                                    <div className="mt-1.5 text-center text-[10px] font-bold leading-none tabular-nums text-slate-500">
+                                      Vol {formatVolume(vol)}
+                                    </div>
+                                  </div>
+                                </Fragment>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                      {gapPercent !== undefined && gapPercent !== 0 ? (
+                        <div className={`mt-2 flex items-center justify-between border-b-2 border-slate-300 pb-2`}>
+                          <span className={`text-[11px] font-bold uppercase tracking-wide ${gapPercent >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                            {gapPercent >= 0 ? 'Gap up' : 'Gap down'}
+                          </span>
+                          <span className={`text-xs font-extrabold tabular-nums ${gapPercent >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                            {gapPercent >= 0 ? '+' : ''}{gapPercent.toFixed(2)}%
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="mt-2 border-b-2 border-slate-300 pb-2 text-left text-[11px] font-bold uppercase tracking-wider text-gray-400">
+                          No price change
+                        </div>
+                      )}
+                      <div className="flex items-center justify-between border-b-2 border-slate-300 py-2">
+                        <span className="text-xs font-medium text-slate-400">DAY CHANGE</span>
+                        <span className={`text-sm font-bold tabular-nums ${color}`}>
+                          {change !== undefined && pct !== undefined ? `${change >= 0 ? '+' : ''}${change.toFixed(2)}  (${pct.toFixed(2)}%)` : '—'}
+                        </span>
                       </div>
-                    )}
-                    {q.dir === 'flat' && (
-                      <div className="mt-3 text-right text-[11px] font-semibold uppercase tracking-wider text-slate-400">Waiting for tick</div>
-                    )}
+
+                      {(target || entry || sl) && (
+                        <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] font-semibold text-slate-500 border-b-2 pb-2 border-slate-300">
+                          <span className="text-green-600">T {target || '—'}</span>
+                          <span className="text-amber-600">E {entry || '—'}</span>
+                          <span className="text-red-600">SL {sl || '—'}</span>
+                        </div>
+                      )}
+                      {q.dir === 'flat' && (
+                        <div className="mt-3 text-right text-[11px] font-semibold uppercase tracking-wider text-slate-400">Waiting for tick</div>
+                      )}
+                    </div>
                   </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
           </>
         )}
         {addOpen && (
