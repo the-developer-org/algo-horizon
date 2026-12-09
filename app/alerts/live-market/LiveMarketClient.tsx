@@ -594,6 +594,7 @@ export default function LiveMarketPage() {
   const [indexParameterMap, setIndexParameterMap] = useState<Record<string, Record<string, number>>>({});
   const [sectorialRankings, setSectorialRankings] = useState<SectorialRankingResponse | null>(null);
   const candleScrollPositionsRef = useRef<Record<string, number>>({});
+  const candleCountRef = useRef<Record<string, number>>({});
 
   // Names from the instrument key mapping (name -> key).
   useEffect(() => {
@@ -1589,12 +1590,17 @@ export default function LiveMarketPage() {
                         <div
                           ref={(el) => {
                             if (!el) return;
-                            const saved = candleScrollPositionsRef.current[key];
-                            if (saved !== undefined) {
-                              if (el.scrollLeft !== saved) el.scrollLeft = saved;
-                            } else {
+                            const prevCount = candleCountRef.current[key] ?? 0;
+                            const currCount = displayCandles.length;
+                            if (currCount > prevCount) {
+                              candleCountRef.current[key] = currCount;
                               el.scrollLeft = el.scrollWidth;
                               candleScrollPositionsRef.current[key] = el.scrollLeft;
+                              return;
+                            }
+                            const saved = candleScrollPositionsRef.current[key];
+                            if (saved !== undefined) {
+                              el.scrollLeft = saved;
                             }
                           }}
                           onScroll={(e) => {
