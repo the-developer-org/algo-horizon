@@ -1214,8 +1214,8 @@ export default function LiveMarketPage() {
                   <div
                     title={inWindow ? 'NSE Market Open (09:15 - 15:30 IST)' : 'NSE Market Closed'}
                     className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1 font-mono text-base font-bold tabular-nums shadow-sm transition-colors ${inWindow
-                        ? 'border-emerald-300 bg-emerald-50 text-emerald-700 shadow-emerald-500/10'
-                        : 'border-rose-300 bg-rose-50 text-rose-700 shadow-rose-500/10'
+                      ? 'border-emerald-300 bg-emerald-50 text-emerald-700 shadow-emerald-500/10'
+                      : 'border-rose-300 bg-rose-50 text-rose-700 shadow-rose-500/10'
                       }`}
                   >
                     <span
@@ -1666,20 +1666,20 @@ export default function LiveMarketPage() {
                               return (
                                 <Fragment key={`${candle.label}-${idx}`}>
                                   {idx > 0 && streak && (
-                                    <div className="flex w-10 shrink-0 items-center justify-center self-center">
+                                    <div className="mt-8 flex w-12 shrink-0 items-center justify-center self-center">
                                       <span
                                         title={
                                           streak.count >= 2
                                             ? `${streak.count} consecutive ${streak.up ? 'green' : 'red'} candles`
                                             : `Next candle ${streak.up ? 'green' : 'red'}`
                                         }
-                                        className={`inline-flex items-center justify-center whitespace-nowrap rounded-full border px-1.5 py-0.5 text-[10px] font-extrabold leading-none tabular-nums shadow-sm ${streak.up
-                                            ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
-                                            : 'border-rose-300 bg-rose-50 text-rose-700'
+                                        className={`inline-flex items-center justify-center gap-0.5 whitespace-nowrap rounded-full border-2 px-2 py-1 text-xs font-extrabold leading-none tabular-nums shadow-sm ${streak.up
+                                            ? 'border-emerald-400 bg-emerald-50 text-emerald-700'
+                                            : 'border-rose-400 bg-rose-50 text-rose-700'
                                           }`}
                                       >
-                                        {streak.up ? '↗' : '↘'}
-                                        {streak.count >= 2 ? ` ${streak.count}x` : ''}
+                                        <span className="text-base leading-none">{streak.up ? '↗' : '↘'}</span>
+                                        {streak.count >= 2 && <span>{streak.count}x</span>}
                                       </span>
                                     </div>
                                   )}
