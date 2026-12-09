@@ -690,14 +690,6 @@ export default function LiveMarketPage() {
   }, [backendBase]);
 
   useEffect(() => {
-    if (!inWindow) return;
-    const id = setInterval(() => {
-      void loadClosingPrices().catch(() => { });
-    }, 60_000);
-    return () => clearInterval(id);
-  }, [backendBase, inWindow]);
-
-  useEffect(() => {
     let socket: WebSocket | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
     let unmounted = false;
