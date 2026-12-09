@@ -94,8 +94,7 @@ export function useLiveCandles(backendBase: string, enabled = true, names?: Reco
     if (hasChanges) {
       const nextState: Record<string, EnrichedLiveCandle[]> = {};
       for (const [k, candleMap] of Object.entries(currentStore)) {
-        const sorted = Object.values(candleMap).sort((a, b) => a.startTime.localeCompare(b.startTime));
-        nextState[k] = sorted.length > 3 ? sorted.slice(-3) : sorted;
+        nextState[k] = Object.values(candleMap).sort((a, b) => a.startTime.localeCompare(b.startTime));
       }
       setCandlesByInstrument(nextState);
     }

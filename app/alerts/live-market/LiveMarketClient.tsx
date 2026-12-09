@@ -524,6 +524,13 @@ function isRankingsWindow(): boolean {
   return mins >= 9 * 60 + 15 && mins <= 9 * 60 + 25;
 }
 
+function formatVolume(vol?: number): string {
+  if (vol === undefined || vol === null || !Number.isFinite(vol)) return '—';
+  if (vol < 1000) return String(Math.round(vol));
+  if (vol < 1_000_000) return `${(vol / 1000).toFixed(1).replace(/\.0$/, '')}K`;
+  return `${(vol / 1_000_000).toFixed(2).replace(/\.?0+$/, '')}M`;
+}
+
 function getIstTimeString(): string {
   return new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Asia/Kolkata',
@@ -1506,10 +1513,9 @@ export default function LiveMarketPage() {
               const streamCandles = useLiveCandleSocket
                 ? liveCandlesMap[gapKey] ?? liveCandlesMap[key] ?? liveCandlesMap[gapKey.split('|').pop() ?? '']
                 : undefined;
-              const rawCandles = streamCandles && streamCandles.length > 0
+              const displayCandles = streamCandles && streamCandles.length > 0
                 ? streamCandles
                 : gapInfo?.candles ?? [];
-              const displayCandles = rawCandles.length > 3 ? rawCandles.slice(-3) : rawCandles;
               const color = change === undefined ? 'text-gray-700' : change >= 0 ? 'text-green-600' : 'text-red-600';
               const border = change === undefined ? 'border-slate-200' : change >= 0 ? 'border-emerald-200' : 'border-rose-200';
               const target = alert?.targetPrice || levels[key]?.targetPrice;
@@ -1579,20 +1585,25 @@ export default function LiveMarketPage() {
                     </div>
                     {displayCandles.length > 0 && (
                       <div className="mt-5 border-y-2 border-slate-300 py-3">
-                        <div className={`grid gap-3 ${displayCandles.length === 1 ? 'grid-cols-1' : displayCandles.length === 2 ? 'grid-cols-2' : 'grid-cols-3'}`}>
+                        <div
+                          ref={(el) => {
+                            if (el && el.dataset.scrolledCount !== String(displayCandles.length)) {
+                              el.dataset.scrolledCount = String(displayCandles.length);
+                              el.scrollLeft = el.scrollWidth;
+                            }
+                          }}
+                          className="flex gap-3 overflow-x-auto pb-1"
+                        >
                           {displayCandles.map((candle) => {
                             const up = candle.close >= candle.open;
                             const tone = up ? 'text-green-700' : 'text-red-700';
                             const ink = up ? 'bg-green-600' : 'bg-red-600';
                             const frame = up ? 'border-green-700' : 'border-red-700';
                             const isLive = 'complete' in candle && candle.complete === false;
-                            const isWaiting = 'tradeCount' in candle && (candle.tradeCount === 0 || candle.tradeCount === undefined) && isLive;
                             const enriched = candle as EnrichedLiveCandle;
                             const lastGlow = enriched.lastGlow;
                             const glowKey = enriched.lastGlowTimestamp ?? 0;
-                            const barProgress = 'tradeCount' in candle && typeof candle.tradeCount === 'number' && candle.tradeCount > 0
-                              ? `${candle.tradeCount}/5m`
-                              : null;
+                            const vol = 'volume' in candle && typeof candle.volume === 'number' ? candle.volume : undefined;
 
                             const highFlashClass = lastGlow === 'high-up' ? 'candle-flash-high' : '';
                             const lowFlashClass = lastGlow === 'low-down' ? 'candle-flash-low' : '';
@@ -1603,7 +1614,7 @@ export default function LiveMarketPage() {
                             const bottomValue = up ? candle.open : candle.close;
                             const ocPct = candle.open > 0 ? ((candle.close - candle.open) / candle.open) * 100 : undefined;
                             return (
-                              <div key={`${candle.label}-${glowKey}`} className="pt-1">
+                              <div key={`${candle.label}-${glowKey}`} className="w-20 shrink-0 pt-1">
                                 <div className={`${box} relative`}>
                                   {candle.label}
                                   {isLive && (
@@ -1613,17 +1624,8 @@ export default function LiveMarketPage() {
                                     </span>
                                   )}
                                 </div>
-                                <div className={`${box} mb-4 mt-1 relative`}>
-                                  {isWaiting
-                                    ? 'WAITING'
-                                    : ocPct === undefined
-                                      ? '—'
-                                      : `${ocPct >= 0 ? '+' : ''}${ocPct.toFixed(2)}%`}
-                                  {barProgress && isLive && (
-                                    <span className="absolute -bottom-3 text-[9px] font-semibold text-slate-400">
-                                      {barProgress}
-                                    </span>
-                                  )}
+                                <div className={`${box} mb-4 mt-1`}>
+                                  {ocPct === undefined ? '—' : `${ocPct >= 0 ? '+' : ''}${ocPct.toFixed(2)}%`}
                                 </div>
                                 <div className={`mb-1 text-center text-[10px] font-bold leading-none tabular-nums transition-all ${tone} ${highFlashClass}`}>
                                   {candle.high.toFixed(2)}
@@ -1639,6 +1641,9 @@ export default function LiveMarketPage() {
                                 </div>
                                 <div className={`mt-1 text-center text-[10px] font-bold leading-none tabular-nums transition-all ${tone} ${lowFlashClass}`}>
                                   {candle.low.toFixed(2)}
+                                </div>
+                                <div className="mt-1.5 text-center text-[10px] font-bold leading-none tabular-nums text-slate-500">
+                                  Vol {formatVolume(vol)}
                                 </div>
                               </div>
                             );
