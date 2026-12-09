@@ -1590,16 +1590,28 @@ export default function LiveMarketPage() {
                       <div className="relative mt-5 border-y-2 border-slate-300 py-3">
                         <button
                           type="button"
-                          aria-label="Scroll candles left"
-                          onClick={() => candleStripRefs.current[key]?.scrollBy({ left: -180, behavior: 'smooth' })}
+                          aria-label="Scroll 3 candles left"
+                          onClick={() => {
+                            const el = candleStripRefs.current[key];
+                            if (!el) return;
+                            const next = Math.max(0, el.scrollLeft - 276);
+                            el.scrollLeft = next;
+                            candleScrollPositionsRef.current[key] = next;
+                          }}
                           className="absolute left-0 top-1/2 z-10 flex h-7 w-5 -translate-y-1/2 items-center justify-center rounded-r-md border border-l-0 border-slate-300 bg-white/90 text-sm font-extrabold text-slate-700 shadow-sm hover:bg-slate-100"
                         >
                           ‹
                         </button>
                         <button
                           type="button"
-                          aria-label="Scroll candles right"
-                          onClick={() => candleStripRefs.current[key]?.scrollBy({ left: 180, behavior: 'smooth' })}
+                          aria-label="Scroll 3 candles right"
+                          onClick={() => {
+                            const el = candleStripRefs.current[key];
+                            if (!el) return;
+                            const next = Math.min(el.scrollWidth - el.clientWidth, el.scrollLeft + 276);
+                            el.scrollLeft = next;
+                            candleScrollPositionsRef.current[key] = next;
+                          }}
                           className="absolute right-0 top-1/2 z-10 flex h-7 w-5 -translate-y-1/2 items-center justify-center rounded-l-md border border-r-0 border-slate-300 bg-white/90 text-sm font-extrabold text-slate-700 shadow-sm hover:bg-slate-100"
                         >
                           ›
