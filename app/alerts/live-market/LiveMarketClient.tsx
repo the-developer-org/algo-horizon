@@ -593,6 +593,7 @@ export default function LiveMarketPage() {
   const [sectorialSocketStatus, setSectorialSocketStatus] = useState<'connecting' | 'connected' | 'disconnected' | 'error'>('connecting');
   const [indexParameterMap, setIndexParameterMap] = useState<Record<string, Record<string, number>>>({});
   const [sectorialRankings, setSectorialRankings] = useState<SectorialRankingResponse | null>(null);
+  const candleScrollPositionsRef = useRef<Record<string, number>>({});
 
   // Names from the instrument key mapping (name -> key).
   useEffect(() => {
@@ -1587,10 +1588,17 @@ export default function LiveMarketPage() {
                       <div className="mt-5 border-y-2 border-slate-300 py-3">
                         <div
                           ref={(el) => {
-                            if (el && el.dataset.scrolledCount !== String(displayCandles.length)) {
-                              el.dataset.scrolledCount = String(displayCandles.length);
+                            if (!el) return;
+                            const saved = candleScrollPositionsRef.current[key];
+                            if (saved !== undefined) {
+                              if (el.scrollLeft !== saved) el.scrollLeft = saved;
+                            } else {
                               el.scrollLeft = el.scrollWidth;
+                              candleScrollPositionsRef.current[key] = el.scrollLeft;
                             }
+                          }}
+                          onScroll={(e) => {
+                            candleScrollPositionsRef.current[key] = e.currentTarget.scrollLeft;
                           }}
                           className="flex gap-3 overflow-x-auto pb-1"
                         >
