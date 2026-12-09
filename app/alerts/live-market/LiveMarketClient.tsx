@@ -1666,19 +1666,19 @@ export default function LiveMarketPage() {
                               return (
                                 <Fragment key={`${candle.label}-${idx}`}>
                                   {idx > 0 && streak && (
-                                    <div className="mt-8 flex w-12 shrink-0 items-center justify-center self-center">
+                                    <div className="mt-8 -mx-1 flex shrink-0 items-center justify-center self-center">
                                       <span
                                         title={
                                           streak.count >= 2
                                             ? `${streak.count} consecutive ${streak.up ? 'green' : 'red'} candles`
                                             : `Next candle ${streak.up ? 'green' : 'red'}`
                                         }
-                                        className={`inline-flex items-center justify-center gap-0.5 whitespace-nowrap rounded-full border-2 px-2 py-1 text-xs font-extrabold leading-none tabular-nums shadow-sm ${streak.up
-                                            ? 'border-emerald-400 bg-emerald-50 text-emerald-700'
-                                            : 'border-rose-400 bg-rose-50 text-rose-700'
+                                        className={`inline-flex items-center justify-center whitespace-nowrap rounded-full border px-1 py-0.5 text-[10px] font-extrabold leading-none tabular-nums ${streak.up
+                                            ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
+                                            : 'border-rose-300 bg-rose-50 text-rose-700'
                                           }`}
                                       >
-                                        <span className="text-base leading-none">{streak.up ? '↗' : '↘'}</span>
+                                        <span className="text-sm leading-none">{streak.up ? '↗' : '↘'}</span>
                                         {streak.count >= 2 && <span>{streak.count}x</span>}
                                       </span>
                                     </div>
