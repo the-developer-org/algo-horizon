@@ -491,7 +491,14 @@ const STATUS_LABEL: Record<string, string> = {
   error: 'Not connected – retrying',
 };
 
-const SECTORIAL_WS_URL = 'ws://68.233.106.243:8080';
+// Pick the Tredcode socket at connect time: HTTPS pages must use wss:// (the tunnel),
+// plain HTTP (local dev) can use the server's direct ws:// address.
+function getSectorialWsUrl(): string {
+  if (process.env.NEXT_PUBLIC_TREDCODE_WS_URL) return process.env.NEXT_PUBLIC_TREDCODE_WS_URL;
+  return window.location.protocol === 'https:'
+    ? 'wss://baking-profits-badly-rather.trycloudflare.com'
+    : 'ws://68.233.106.243:8080';
+}
 const SECTORIAL_SOCKET_LABEL: Record<string, string> = {
   connected: 'Stream live',
   connecting: 'Connecting stream…',
@@ -708,7 +715,7 @@ export default function LiveMarketPage() {
       if (unmounted) return;
       setSectorialSocketStatus('connecting');
       try {
-        socket = new WebSocket(SECTORIAL_WS_URL);
+        socket = new WebSocket(getSectorialWsUrl());
       } catch (error) {
         setSectorialSocketStatus('error');
         setSectorialError(error instanceof Error ? error.message : 'Could not create sectorial stream connection');
