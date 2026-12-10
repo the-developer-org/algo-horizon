@@ -491,7 +491,7 @@ const STATUS_LABEL: Record<string, string> = {
   error: 'Not connected – retrying',
 };
 
-const SECTORIAL_WS_URL = 'wss://abrars-macbook-pro.tail901a6f.ts.net';
+const SECTORIAL_WS_URL = 'ws://68.233.106.243:8080';
 const SECTORIAL_SOCKET_LABEL: Record<string, string> = {
   connected: 'Stream live',
   connecting: 'Connecting stream…',
