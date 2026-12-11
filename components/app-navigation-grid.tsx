@@ -84,6 +84,7 @@ const navigationGroups: NavigationGroup[] = [
       { title: "Nexus Stocks", href: "/nexus/stocks", icon: Layers },
       { title: "Nexus Options", href: "/nexus/options", icon: Layers },
       { title: "Manual P&L (Nawaz)", href: "/manual-pnl", icon: CircleDollarSign },
+      { title: "Tredcode Rankings", href: "/tredcode-rankings", icon: TrendingUp },
     ],
   },
   {
