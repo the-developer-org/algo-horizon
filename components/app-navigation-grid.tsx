@@ -71,6 +71,7 @@ const navigationGroups: NavigationGroup[] = [
       { title: "Liquidity Sweep", href: "/liquidity-sweep", icon: BarChart3 },
       { title: "Deep Dive", href: "/deep-dive", icon: Target },
       { title: "Boom Days", href: "/boom-days", icon: Calendar },
+      { title: "Sectorial Analysis", href: "/sectorial-analysis", icon: Layers },
     ],
   },
   {
