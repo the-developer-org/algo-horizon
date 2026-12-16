@@ -1515,11 +1515,17 @@ export default function LiveMarketPage() {
                 const alert = alertFor(key);
                 const gapKey = normalizeKey(alert?.instrumentKey ?? key);
                 const gapInfo = gapByInstrument[gapKey] ?? gapByInstrument[gapKey.split('|').pop() ?? ''];
-                const gapPercent = gapInfo?.gapPercent;
-
                 const streamCandles = useLiveCandleSocket
                   ? liveCandlesMap[gapKey] ?? liveCandlesMap[key] ?? liveCandlesMap[gapKey.split('|').pop() ?? '']
                   : undefined;
+                // Gap = 9:15 candle open vs CP (previous close from the tick feed).
+                const openingCandle915 = (streamCandles ?? []).find((c) => c.label === '9:15')
+                  ?? (gapInfo?.candles ?? []).find((c) => c.label === '9:15');
+                const open915 = openingCandle915?.open;
+                const gapPercent = open915 !== undefined && q.cp && q.cp > 0
+                  ? ((open915 - q.cp) / q.cp) * 100
+                  : undefined;
+                const gapRupees = open915 !== undefined && q.cp ? open915 - q.cp : undefined;
                 const displayCandles = streamCandles && streamCandles.length > 0
                   ? streamCandles
                   : gapInfo?.candles ?? [];
@@ -1728,18 +1734,19 @@ export default function LiveMarketPage() {
                           </div>
                         </div>
                       )}
-                      {gapPercent !== undefined && gapPercent !== 0 ? (
+                      {gapPercent !== undefined ? (
                         <div className={`mt-2 flex items-center justify-between border-b-2 border-slate-300 pb-2`}>
-                          <span className={`text-[11px] font-bold uppercase tracking-wide ${gapPercent >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
-                            {gapPercent >= 0 ? 'Gap up' : 'Gap down'}
+                          <span className={`text-[11px] font-bold uppercase tracking-wide ${gapPercent > 0 ? 'text-emerald-700' : gapPercent < 0 ? 'text-rose-700' : 'text-slate-500'}`}>
+                            {gapPercent > 0 ? 'Gap up' : gapPercent < 0 ? 'Gap down' : 'Flat open'}
                           </span>
-                          <span className={`text-xs font-extrabold tabular-nums ${gapPercent >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
-                            {gapPercent >= 0 ? '+' : ''}{gapPercent.toFixed(2)}%
+                          <span className={`text-xs font-extrabold tabular-nums ${gapPercent > 0 ? 'text-emerald-700' : gapPercent < 0 ? 'text-rose-700' : 'text-slate-500'}`}>
+                            {gapRupees !== undefined ? `${gapRupees > 0 ? '+' : gapRupees < 0 ? '-' : ''}₹${Math.abs(gapRupees).toFixed(2)}` : ''}
+                            {` (${gapPercent > 0 ? '+' : ''}${gapPercent.toFixed(2)}%)`}
                           </span>
                         </div>
                       ) : (
                         <div className="mt-2 border-b-2 border-slate-300 pb-2 text-left text-[11px] font-bold uppercase tracking-wider text-gray-400">
-                          No price change
+                          {q.cp ? 'Waiting for 9:15 open' : 'Waiting for prev close'}
                         </div>
                       )}
                       <div className="flex items-center justify-between border-b-2 border-slate-300 py-2">
