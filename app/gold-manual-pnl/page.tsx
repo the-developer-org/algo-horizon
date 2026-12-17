@@ -80,6 +80,13 @@ const emptyRow = (): GoldRow => ({
   existingPostBuyUrl: null,
 });
 
+/**
+ * Screenshot URLs stay the same after a re-upload, so the browser would keep
+ * showing the cached image. Adding the trade's updatedAt forces a fresh load.
+ */
+const versionedUrl = (url: string | null, version: string): string | null =>
+  url ? `${url}?v=${encodeURIComponent(version)}` : null;
+
 const rowFromTrade = (t: GoldTrade): GoldRow => ({
   id: crypto.randomUUID(),
   serverId: t.id,
@@ -91,8 +98,8 @@ const rowFromTrade = (t: GoldTrade): GoldRow => ({
   sellAverage: t.sellAverage != null ? String(t.sellAverage) : '',
   preBuy: null,
   postBuy: null,
-  existingPreBuyUrl: t.preBuyScreenshotUrl,
-  existingPostBuyUrl: t.postBuyScreenshotUrl,
+  existingPreBuyUrl: versionedUrl(t.preBuyScreenshotUrl, t.updatedAt),
+  existingPostBuyUrl: versionedUrl(t.postBuyScreenshotUrl, t.updatedAt),
 });
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -112,6 +119,11 @@ function isValidDate(value: string): boolean {
 function buildEntry(
   r: GoldRow
 ): { entry: GoldTradeRequest } | { error: string } {
+  if (!r.preBuy && !r.existingPreBuyUrl)
+    return { error: 'Pre-buy image is required' };
+  if (!r.postBuy && !r.existingPostBuyUrl)
+    return { error: 'Post-buy image is required' };
+
   if (!isValidDate(r.buyDate)) return { error: 'Buy date is required' };
 
   const buyQuantity = Number(r.buyQuantity);
@@ -121,25 +133,8 @@ function buildEntry(
   if (!Number.isFinite(buyAverage) || buyAverage <= 0)
     return { error: 'Buy average must be greater than 0' };
 
-  const sellFields = [r.sellDate, r.sellQuantity, r.sellAverage];
-  const filled = sellFields.filter((v) => v.trim() !== '').length;
-
-  if (filled !== 0 && filled !== 3)
-    return { error: 'Sell date, quantity and average must all be filled, or all empty' };
-
-  if (filled === 0) {
-    return {
-      entry: {
-        scripName: GOLD_SCRIP,
-        buyDate: r.buyDate,
-        buyQuantity,
-        buyAverage,
-        sellDate: null,
-        sellQuantity: null,
-        sellAverage: null,
-      },
-    };
-  }
+  if (!r.sellDate || !r.sellQuantity.trim() || !r.sellAverage.trim())
+    return { error: 'Sell date, quantity and average are required' };
 
   const sellQuantity = Number(r.sellQuantity);
   const sellAverage = Number(r.sellAverage);
@@ -245,6 +240,10 @@ export default function GoldManualPnlPage() {
   }, [preview]);
 
   const editingRow = rows.find((r) => r.serverId);
+
+  // Save stays disabled until every row has all fields and both images.
+  const canSave =
+    rows.length > 0 && rows.every((r) => !('error' in buildEntry(r)));
 
   const loadTrades = useCallback(async () => {
     setLoadingList(true);
@@ -368,8 +367,8 @@ export default function GoldManualPnlPage() {
     url ? `${backendBase}${url}` : null;
 
   return (
-    <div className="min-h-screen bg-slate-50 px-4 py-8 md:px-8">
-      <div className="mx-auto max-w-7xl space-y-6">
+    <div className="min-h-screen bg-slate-50 px-3 py-6">
+      <div className="w-full max-w-none space-y-6">
 
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
@@ -439,9 +438,10 @@ export default function GoldManualPnlPage() {
 
               <button
                 type="button"
-                disabled={saving}
+                disabled={saving || !canSave}
+                title={canSave ? undefined : 'Fill every field and add both images to save'}
                 onClick={() => void handleSaveAll()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-1.5 text-xs font-bold text-white hover:bg-slate-700 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-1.5 text-xs font-bold text-white hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Save className="h-3.5 w-3.5" />
                 {saving
@@ -598,10 +598,10 @@ export default function GoldManualPnlPage() {
                         <button
                           type="button"
                           onClick={() => removeRow(r.id)}
-                          className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                          className="rounded p-1 text-slate-700 hover:bg-rose-50 hover:text-rose-600"
                           title="Remove row"
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
+                          <Trash2 className="h-4 w-4" />
                         </button>
                       </td>
                     </tr>
@@ -612,8 +612,8 @@ export default function GoldManualPnlPage() {
           </div>
 
           <p className="border-t border-slate-100 px-5 py-2.5 text-[11px] text-slate-400">
-            Sell date, quantity and average must be filled together or left empty (open trade).
-            Screenshots must be images, up to 1 MB each. Leave a screenshot empty to keep the current one when editing.
+            Every field is required, and both pre-buy and post-buy images must be added before saving.
+            Screenshots must be images, up to 1 MB each. When editing, an existing image counts as added.
           </p>
         </div>
 
@@ -683,8 +683,8 @@ export default function GoldManualPnlPage() {
                         ? t.sellQuantity * t.sellAverage
                         : null;
 
-                    const preHref = screenshotHref(t.preBuyScreenshotUrl);
-                    const postHref = screenshotHref(t.postBuyScreenshotUrl);
+                    const preHref = screenshotHref(versionedUrl(t.preBuyScreenshotUrl, t.updatedAt));
+                    const postHref = screenshotHref(versionedUrl(t.postBuyScreenshotUrl, t.updatedAt));
 
                     return (
                       <tr key={t.id} className="hover:bg-slate-50/60">
@@ -736,9 +736,9 @@ export default function GoldManualPnlPage() {
                               <button
                                 type="button"
                                 onClick={() => setPreview({ title: `${t.scripName} · Pre-buy · ${t.buyDate}`, src: preHref })}
-                                className="inline-flex items-center gap-1 text-cyan-700 hover:underline"
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-200 bg-cyan-50 px-3 py-1.5 text-xs font-bold text-cyan-700 hover:bg-cyan-100"
                               >
-                                <ImageIcon className="h-3 w-3" />
+                                <ImageIcon className="h-4 w-4" />
                                 Pre
                               </button>
                             ) : (
@@ -748,9 +748,9 @@ export default function GoldManualPnlPage() {
                               <button
                                 type="button"
                                 onClick={() => setPreview({ title: `${t.scripName} · Post-buy · ${t.buyDate}`, src: postHref })}
-                                className="inline-flex items-center gap-1 text-cyan-700 hover:underline"
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-200 bg-cyan-50 px-3 py-1.5 text-xs font-bold text-cyan-700 hover:bg-cyan-100"
                               >
-                                <ImageIcon className="h-3 w-3" />
+                                <ImageIcon className="h-4 w-4" />
                                 Post
                               </button>
                             ) : (
@@ -764,19 +764,19 @@ export default function GoldManualPnlPage() {
                             <button
                               type="button"
                               onClick={() => startEdit(t)}
-                              className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                              className="rounded p-1 text-slate-700 hover:bg-slate-100 hover:text-slate-900"
                               title="Edit trade"
                             >
-                              <Pencil className="h-3.5 w-3.5" />
+                              <Pencil className="h-4 w-4" />
                             </button>
                             <button
                               type="button"
                               disabled={deletingId === t.id}
                               onClick={() => void handleDelete(t)}
-                              className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"
+                              className="rounded p-1 text-slate-700 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"
                               title="Delete trade"
                             >
-                              <Trash2 className="h-3.5 w-3.5" />
+                              <Trash2 className="h-4 w-4" />
                             </button>
                           </div>
                         </td>
@@ -840,7 +840,7 @@ function ScreenshotCell({
   return (
     <div className="flex flex-col gap-1">
       <label
-        className={`inline-flex w-fit cursor-pointer items-center gap-1 rounded px-2 py-1 text-[11px] font-bold hover:bg-slate-200 ${file ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-700'
+        className={`inline-flex w-28 cursor-pointer items-center justify-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold hover:bg-slate-200 ${file ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-slate-200 bg-slate-100 text-slate-700'
           }`}
       >
         <input
@@ -849,7 +849,7 @@ function ScreenshotCell({
           onChange={(e) => onChange(e.target.files?.[0] ?? null)}
           className="sr-only"
         />
-        {file ? <Check className="h-3.5 w-3.5" /> : 'Add Image'}
+        {file ? <Check className="h-4 w-4" /> : 'Add Image'}
       </label>
       {!file && existingUrl ? (
         <button
