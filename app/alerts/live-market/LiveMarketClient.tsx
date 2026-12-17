@@ -1,6 +1,6 @@
 'use client';
 
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { toast } from 'react-hot-toast';
 import { useMarketDataMessages, useMarketDataStatus, useMarketFeedMessages, useMarketFeedStatus } from '@/hooks/useMarketData';
@@ -12,6 +12,8 @@ import type { RawMessage } from '@/lib/marketDataSocket';
 import { InstrumentQuote } from '../InstrumentQuote';
 import { DerivativePicker, InstrumentKindTabs, modalTheme } from '../InstrumentPicker';
 import { indexForSector, INSTRUMENT_TABS, sessionClose, todaySessionClose, type InstrumentTab } from '../instrumentCatalog';
+import TodayIndexChart from './TodayIndexChart';
+import RankStrip, { type StripCell } from './RankStrip';
 
 interface Quote {
   ltp?: number;
@@ -66,30 +68,39 @@ interface SectorialChange {
   chgValue: number;
 }
 
-interface SectorialRankingEntry {
+interface RankTimelinePoint {
+  time: string | null;
   rank: number;
   percentage: number;
 }
 
-interface SectorialRankingResponse {
+interface RankTimelineSeries {
+  symbol: string;
+  latestRank: number;
+  points: RankTimelinePoint[];
+}
+
+// Full-day timeline for today (GET /api/tredcode/rankings/timeline).
+interface RankTimelineResponse {
   date: string;
   minutesRecorded: number;
   isDataFresh?: boolean;
   snapshotTimes: string[];
-  rankings: Record<string, SectorialRankingEntry[]>;
+  series: RankTimelineSeries[];
 }
 
-function formatIstMinute(iso: string): string {
-  try {
-    return new Intl.DateTimeFormat('en-GB', {
-      timeZone: 'Asia/Kolkata',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
-    }).format(new Date(iso));
-  } catch {
-    return iso;
-  }
+type SectorRankTone = 'green' | 'amber' | 'red';
+const SECTOR_RANK_STYLE: Record<SectorRankTone, string> = {
+  green: 'bg-emerald-600 text-white',
+  amber: 'bg-amber-500 text-white',
+  red: 'bg-rose-600 text-white',
+};
+
+// Badge colour by live rank position (1 = largest live change): 1-3 green, 4-5 amber, the rest red.
+function sectorRankTone(position: number): SectorRankTone {
+  if (position <= 3) return 'green';
+  if (position <= 5) return 'amber';
+  return 'red';
 }
 
 function normalizeKey(key: string) {
@@ -520,17 +531,6 @@ function isLiveWindow(): boolean {
   return mins >= START_MIN && mins <= END_MIN;
 }
 
-function isRankingsWindow(): boolean {
-  if (process.env.NEXT_PUBLIC_RANKINGS_ALL_DAY === 'true') return true;
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'Asia/Kolkata', weekday: 'short', hour: 'numeric', minute: 'numeric', hourCycle: 'h23',
-  }).formatToParts(new Date());
-  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '';
-  if (get('weekday') === 'Sat' || get('weekday') === 'Sun') return false;
-  const mins = Number(get('hour')) * 60 + Number(get('minute'));
-  return mins >= 9 * 60 + 15 && mins <= 9 * 60 + 25;
-}
-
 function formatVolume(vol?: number): string {
   if (vol === undefined || vol === null || !Number.isFinite(vol)) return '—';
   if (vol < 1000) return String(Math.round(vol));
@@ -548,17 +548,330 @@ function getIstTimeString(): string {
   }).format(new Date());
 }
 
-export default function LiveMarketPage() {
-  const [momentumFilter, setMomentumFilter] = useState<'all' | 'up' | 'down'>('all');
-  const [changeOrder, setChangeOrder] = useState<'default' | 'positive' | 'negative'>('default');
-  const [inWindow, setInWindow] = useState(false);
+function LiveClockBadge({ inWindow }: { inWindow: boolean }) {
   const [nseTime, setNseTime] = useState<string>('');
 
   useEffect(() => {
     setNseTime(getIstTimeString());
-    setInWindow(isLiveWindow());
     const interval = setInterval(() => {
       setNseTime(getIstTimeString());
+    }, 1000);
+    return () => clearInterval(interval);
+  }, []);
+
+  if (!nseTime) return null;
+  return (
+    <div
+      title={inWindow ? 'NSE Market Open (09:15 - 15:30 IST)' : 'NSE Market Closed'}
+      className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1 font-mono text-base font-bold tabular-nums shadow-sm transition-colors ${inWindow
+        ? 'border-emerald-300 bg-emerald-50 text-emerald-700 shadow-emerald-500/10'
+        : 'border-rose-300 bg-rose-50 text-rose-700 shadow-rose-500/10'
+        }`}
+    >
+      <span
+        className={`inline-block h-2 w-2 rounded-full ${inWindow ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'
+          }`}
+      />
+      <span>{nseTime}</span>
+      <span className="text-[10px] font-extrabold uppercase tracking-wider opacity-75">
+        {inWindow ? 'IST' : 'CLOSED'}
+      </span>
+    </div>
+  );
+}
+
+const EMPTY_CANDLES: OpeningCandle[] = [];
+
+interface LiveStockCardProps {
+  rowKey: string;
+  q: Quote;
+  companyName: string | undefined;
+  chartInstrumentKey: string;
+  alert: MarketAlert | undefined;
+  gapPercent: number | undefined;
+  gapRupees: number | undefined;
+  displayCandles: Array<OpeningCandle | EnrichedLiveCandle>;
+  target: number | undefined;
+  entry: number | undefined;
+  sl: number | undefined;
+  param3: number | undefined;
+  busy: boolean;
+  onRemove: (alert: MarketAlert) => void;
+  candleStripRefs: { current: Record<string, HTMLDivElement | null> };
+  candleCountRef: { current: Record<string, number> };
+  candleScrollPositionsRef: { current: Record<string, number> };
+}
+
+// Memoised so a price tick only re-renders the cards whose quote actually changed.
+const LiveStockCard = memo(function LiveStockCard({
+  rowKey,
+  q,
+  companyName,
+  chartInstrumentKey,
+  alert,
+  gapPercent,
+  gapRupees,
+  displayCandles,
+  target,
+  entry,
+  sl,
+  param3,
+  busy,
+  onRemove,
+  candleStripRefs,
+  candleCountRef,
+  candleScrollPositionsRef,
+}: LiveStockCardProps) {
+  const key = rowKey;
+  const name = companyName ?? key;
+  const change = q.ltp !== undefined && q.cp ? q.ltp - q.cp : undefined;
+  const pct = change !== undefined && q.cp ? (change / q.cp) * 100 : undefined;
+  const candleStreaks = displayCandles.reduce<Array<{ up: boolean; count: number }>>((acc, candle, idx) => {
+    const up = candle.close >= candle.open;
+    const prev = acc[idx - 1];
+    const count = prev && prev.up === up ? prev.count + 1 : 1;
+    acc.push({ up, count });
+    return acc;
+  }, []);
+  const color = change === undefined ? 'text-gray-700' : change >= 0 ? 'text-green-600' : 'text-red-600';
+  const border = change === undefined ? 'border-slate-200' : change >= 0 ? 'border-emerald-200' : 'border-rose-200';
+  const isIndex = key.includes('NIFTY');
+  const canDelete = !isIndex;
+  return (
+    <div
+      key={key}
+      className={`group relative overflow-hidden rounded-2xl border ${border} bg-white p-5 shadow-[0_5px_20px_rgba(15,23,42,0.05)] transition duration-200 hover:-translate-y-1 hover:shadow-[0_14px_32px_rgba(15,23,42,0.12)]`}
+    >
+      <div className={`absolute inset-x-0 top-0 h-1 ${change === undefined ? 'bg-slate-200' : change >= 0 ? 'bg-gradient-to-r from-emerald-300 to-teal-500' : 'bg-gradient-to-r from-rose-300 to-red-500'}`} />
+      {canDelete && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => alert && void onRemove(alert)}
+          className="absolute right-3 top-3 z-10 rounded-md border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+        >
+          {busy ? 'Deleting…' : 'Delete'}
+        </button>
+      )}
+      {/* key=updatedAt restarts the flash animation on every tick */}
+      <div
+        key={q.updatedAt}
+        className={`rounded-lg px-1 py-2 ${q.dir === 'up' ? 'lm-flash-up' : q.dir === 'down' ? 'lm-flash-down' : ''}`}
+      >
+        <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 ${canDelete ? 'pr-16' : ''}`}>
+          <div className="min-w-0 truncate text-sm font-bold tracking-wide text-slate-700">{name}</div>
+          {!isIndex && (
+            <a
+              href={chartUrlForInstrument(chartInstrumentKey, {
+                entry: entry || undefined,
+                target: target || undefined,
+                stopLoss: sl || undefined,
+              })}
+              target="_blank"
+              rel="noreferrer"
+              className="shrink-0 text-[11px] font-bold text-cyan-700 underline underline-offset-2 hover:text-cyan-900"
+            >
+              Chart
+            </a>
+          )}
+          <Link
+            href={`/alerts/live-market/profile?${new URLSearchParams({ instrumentKey: chartInstrumentKey, name: name }).toString()}`}
+            className="shrink-0 text-[11px] font-bold text-cyan-700 underline underline-offset-2 hover:text-cyan-900"
+          >
+            Profile
+          </Link>
+        </div>
+        {param3 !== undefined && (
+          <div className={`mt-1 text-xs font-bold tabular-nums ${param3 >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+            R factor {param3 >= 0 ? '+' : ''}{param3.toFixed(2)}
+          </div>
+        )}
+        <div className="mb-4 mt-5 flex items-end justify-between gap-2">
+          <div className={`text-3xl font-extrabold tracking-tight tabular-nums ${color}`}>
+            {q.ltp?.toFixed(2) ?? '—'}
+          </div>
+          {q.dir !== 'flat' && (
+            <span className={`mb-1 rounded-md px-2 py-1 text-xs font-bold ${q.dir === 'up' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}>
+              {q.dir === 'up' ? '▲ TICK UP' : '▼ TICK DOWN'}
+            </span>
+          )}
+        </div>
+        {displayCandles.length > 0 && (
+          <div className="relative mt-5 border-y-2 border-slate-300 py-3">
+            <button
+              type="button"
+              aria-label="Scroll 3 candles left"
+              onClick={() => {
+                const el = candleStripRefs.current[key];
+                if (!el) return;
+                const next = Math.max(0, el.scrollLeft - 396);
+                el.scrollLeft = next;
+                candleScrollPositionsRef.current[key] = next;
+              }}
+              className="absolute left-0 top-1/2 z-10 flex h-7 w-5 -translate-y-1/2 items-center justify-center rounded-r-md border border-l-0 border-slate-300 bg-white/90 text-sm font-extrabold text-slate-700 shadow-sm hover:bg-slate-100"
+            >
+              ‹
+            </button>
+            <button
+              type="button"
+              aria-label="Scroll 3 candles right"
+              onClick={() => {
+                const el = candleStripRefs.current[key];
+                if (!el) return;
+                const next = Math.min(el.scrollWidth - el.clientWidth, el.scrollLeft + 396);
+                el.scrollLeft = next;
+                candleScrollPositionsRef.current[key] = next;
+              }}
+              className="absolute right-0 top-1/2 z-10 flex h-7 w-5 -translate-y-1/2 items-center justify-center rounded-l-md border border-r-0 border-slate-300 bg-white/90 text-sm font-extrabold text-slate-700 shadow-sm hover:bg-slate-100"
+            >
+              ›
+            </button>
+            <div
+              ref={(el) => {
+                candleStripRefs.current[key] = el;
+                if (!el) return;
+                const prevCount = candleCountRef.current[key] ?? 0;
+                const currCount = displayCandles.length;
+                if (currCount > prevCount) {
+                  candleCountRef.current[key] = currCount;
+                  el.scrollLeft = el.scrollWidth;
+                  candleScrollPositionsRef.current[key] = el.scrollLeft;
+                  return;
+                }
+                const saved = candleScrollPositionsRef.current[key];
+                if (saved !== undefined) {
+                  el.scrollLeft = saved;
+                }
+              }}
+              onScroll={(e) => {
+                candleScrollPositionsRef.current[key] = e.currentTarget.scrollLeft;
+              }}
+              className="flex items-center gap-1.5 overflow-x-auto px-4 pb-1"
+            >
+              {displayCandles.map((candle, idx) => {
+                const up = candle.close >= candle.open;
+                const tone = up ? 'text-green-700' : 'text-red-700';
+                const ink = up ? 'bg-green-600' : 'bg-red-600';
+                const frame = up ? 'border-green-700' : 'border-red-700';
+                const isLive = 'complete' in candle && candle.complete === false;
+                const enriched = candle as EnrichedLiveCandle;
+                const lastGlow = enriched.lastGlow;
+                const glowKey = enriched.lastGlowTimestamp ?? 0;
+                const vol = 'volume' in candle && typeof candle.volume === 'number' ? candle.volume : undefined;
+                const streak = candleStreaks[idx];
+
+                const highFlashClass = lastGlow === 'high-up' ? 'candle-flash-high' : '';
+                const lowFlashClass = lastGlow === 'low-down' ? 'candle-flash-low' : '';
+                const boxFlashClass = lastGlow === 'close-up' ? 'candle-box-flash-up' : lastGlow === 'close-down' ? 'candle-box-flash-down' : '';
+
+                const box = `mx-auto flex h-5 w-16 items-center justify-center rounded border text-center text-[11px] font-bold leading-none tabular-nums transition-all ${tone} ${frame} ${boxFlashClass}`;
+                const topValue = up ? candle.close : candle.open;
+                const bottomValue = up ? candle.open : candle.close;
+                const ocPct = candle.open > 0 ? ((candle.close - candle.open) / candle.open) * 100 : undefined;
+
+                return (
+                  <Fragment key={`${candle.label}-${idx}`}>
+                    {idx > 0 && streak && (
+                      <div className="mt-8 -mx-1 flex shrink-0 items-center justify-center self-center">
+                        <span
+                          title={
+                            streak.count >= 2
+                              ? `${streak.count} consecutive ${streak.up ? 'green' : 'red'} candles`
+                              : `Next candle ${streak.up ? 'green' : 'red'}`
+                          }
+                          className={`inline-flex items-center justify-center whitespace-nowrap rounded-full border px-1 py-0.5 text-[10px] font-extrabold leading-none tabular-nums ${streak.up
+                              ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
+                              : 'border-rose-300 bg-rose-50 text-rose-700'
+                            }`}
+                        >
+                          <span className="text-sm leading-none">{streak.up ? '↗' : '↘'}</span>
+                          {streak.count >= 2 && <span>{streak.count}x</span>}
+                        </span>
+                      </div>
+                    )}
+                    <div key={`${candle.label}-${glowKey}`} className="w-20 shrink-0 pt-1">
+                      <div className={`${box} relative`}>
+                        {candle.label}
+                        {isLive && (
+                          <span className="absolute -top-1 -right-1 flex h-2 w-2">
+                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                            <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+                          </span>
+                        )}
+                      </div>
+                      <div className={`${box} mb-4 mt-1`}>
+                        {ocPct === undefined ? '—' : `${ocPct >= 0 ? '+' : ''}${ocPct.toFixed(2)}%`}
+                      </div>
+                      <div className={`mb-1 text-center text-[10px] font-bold leading-none tabular-nums transition-all ${tone} ${highFlashClass}`}>
+                        {candle.high.toFixed(2)}
+                      </div>
+                      <div className={`relative flex h-32 justify-center ${tone}`}>
+                        <div className="flex h-32 flex-col items-center">
+                          <div className={`h-6 w-px ${ink}`} />
+                          <div className={`h-20 w-3 rounded-[2px] ${ink}`} />
+                          <div className={`h-6 w-px ${ink}`} />
+                        </div>
+                        <span className="absolute top-6 left-1/2 ml-2 -translate-y-1/2 text-[10px] font-bold leading-none tabular-nums">{topValue.toFixed(2)}</span>
+                        <span className="absolute bottom-6 left-1/2 ml-2 translate-y-1/2 text-[10px] font-bold leading-none tabular-nums">{bottomValue.toFixed(2)}</span>
+                      </div>
+                      <div className={`mt-1 text-center text-[10px] font-bold leading-none tabular-nums transition-all ${tone} ${lowFlashClass}`}>
+                        {candle.low.toFixed(2)}
+                      </div>
+                      <div className="mt-1.5 text-center text-[10px] font-bold leading-none tabular-nums text-slate-500">
+                        Vol {formatVolume(vol)}
+                      </div>
+                    </div>
+                  </Fragment>
+                );
+              })}
+            </div>
+          </div>
+        )}
+        {gapPercent !== undefined ? (
+          <div className={`mt-2 flex items-center justify-between border-b-2 border-slate-300 pb-2`}>
+            <span className={`text-[11px] font-bold uppercase tracking-wide ${gapPercent > 0 ? 'text-emerald-700' : gapPercent < 0 ? 'text-rose-700' : 'text-slate-500'}`}>
+              {gapPercent > 0 ? 'Gap up' : gapPercent < 0 ? 'Gap down' : 'Flat open'}
+            </span>
+            <span className={`text-xs font-extrabold tabular-nums ${gapPercent > 0 ? 'text-emerald-700' : gapPercent < 0 ? 'text-rose-700' : 'text-slate-500'}`}>
+              {gapRupees !== undefined ? `${gapRupees > 0 ? '+' : gapRupees < 0 ? '-' : ''}₹${Math.abs(gapRupees).toFixed(2)}` : ''}
+              {` (${gapPercent > 0 ? '+' : ''}${gapPercent.toFixed(2)}%)`}
+            </span>
+          </div>
+        ) : (
+          <div className="mt-2 border-b-2 border-slate-300 pb-2 text-left text-[11px] font-bold uppercase tracking-wider text-gray-400">
+            {q.cp ? 'Waiting for 9:15 open' : 'Waiting for prev close'}
+          </div>
+        )}
+        <div className="flex items-center justify-between border-b-2 border-slate-300 py-2">
+          <span className="text-xs font-medium text-slate-400">DAY CHANGE</span>
+          <span className={`text-sm font-bold tabular-nums ${color}`}>
+            {change !== undefined && pct !== undefined ? `${change >= 0 ? '+' : ''}${change.toFixed(2)}  (${pct.toFixed(2)}%)` : '—'}
+          </span>
+        </div>
+
+        {(target || entry || sl) && (
+          <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] font-semibold text-slate-500 border-b-2 pb-2 border-slate-300">
+            <span className="text-green-600">T {target || '—'}</span>
+            <span className="text-amber-600">E {entry || '—'}</span>
+            <span className="text-red-600">SL {sl || '—'}</span>
+          </div>
+        )}
+        {q.dir === 'flat' && (
+          <div className="mt-3 text-right text-[11px] font-semibold uppercase tracking-wider text-slate-400">Waiting for tick</div>
+        )}
+      </div>
+    </div>
+  );
+});
+
+export default function LiveMarketPage() {
+  const [momentumFilter, setMomentumFilter] = useState<'all' | 'up' | 'down'>('all');
+  const [changeOrder, setChangeOrder] = useState<'default' | 'positive' | 'negative'>('default');
+  const [inWindow, setInWindow] = useState(false);
+
+  useEffect(() => {
+    setInWindow(isLiveWindow());
+    const interval = setInterval(() => {
       setInWindow(isLiveWindow());
     }, 1000);
     return () => clearInterval(interval);
@@ -599,7 +912,7 @@ export default function LiveMarketPage() {
   const [sectorialError, setSectorialError] = useState<string | null>(null);
   const [sectorialSocketStatus, setSectorialSocketStatus] = useState<'connecting' | 'connected' | 'disconnected' | 'error'>('connecting');
   const [indexParameterMap, setIndexParameterMap] = useState<Record<string, Record<string, number>>>({});
-  const [sectorialRankings, setSectorialRankings] = useState<SectorialRankingResponse | null>(null);
+  const [rankTimeline, setRankTimeline] = useState<RankTimelineResponse | null>(null);
   const candleScrollPositionsRef = useRef<Record<string, number>>({});
   const candleCountRef = useRef<Record<string, number>>({});
   const candleStripRefs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -622,36 +935,31 @@ export default function LiveMarketPage() {
   const useLiveCandleSocket = candlesSocketEnabled();
   const { candlesByInstrument: liveCandlesMap } = useLiveCandles(backendBase, useLiveCandleSocket, names);
 
+  // Full-day timeline for the sector rank strips. Refreshed every minute while on the indexes tab.
   useEffect(() => {
     if (tab !== 'indexes' || !backendBase) return;
     let active = true;
-    const loadRankings = async () => {
+    const loadTimeline = async () => {
       try {
-        const res = await fetch(`${backendBase}/api/tredcode/rankings`, { cache: 'no-store' });
+        const res = await fetch(`${backendBase}/api/tredcode/rankings/timeline`, { cache: 'no-store' });
         if (res.status === 404) {
-          if (active) setSectorialRankings(null);
+          if (active) setRankTimeline(null);
           return;
         }
         if (!res.ok) return;
-        const data = (await res.json()) as SectorialRankingResponse;
-        if (active && data && typeof data === 'object') {
-          setSectorialRankings(data);
-        }
+        const data = (await res.json()) as RankTimelineResponse;
+        if (active && data && typeof data === 'object') setRankTimeline(data);
       } catch {
-        // ignore
+        // Keep the last good data on screen.
       }
     };
-    void loadRankings();
-    const id = setInterval(() => {
-      if (isRankingsWindow() && (!sectorialRankings || sectorialRankings.minutesRecorded < 10)) {
-        void loadRankings();
-      }
-    }, 60000);
+    void loadTimeline();
+    const id = setInterval(() => void loadTimeline(), 60000);
     return () => {
       active = false;
       clearInterval(id);
     };
-  }, [tab, backendBase, sectorialRankings?.minutesRecorded]);
+  }, [tab, backendBase]);
 
   const applyActiveAlerts = (list: MarketAlert[]) => {
     setAlerts(list);
@@ -1041,6 +1349,12 @@ export default function LiveMarketPage() {
     }
   };
 
+  // Stable callback for the cards: always calls the latest removeInstrument.
+  const removeInstrumentRef = useRef(removeInstrument);
+  removeInstrumentRef.current = removeInstrument;
+  const handleRemoveInstrument = useCallback((alert: MarketAlert) => {
+    void removeInstrumentRef.current(alert);
+  }, []);
   const [quotes, setQuotes] = useState<Record<string, Quote>>({});
   const [binarySeen, setBinarySeen] = useState(false);
   const [received, setReceived] = useState(0);
@@ -1099,15 +1413,27 @@ export default function LiveMarketPage() {
   useEffect(() => () => { if (raf.current !== null) cancelAnimationFrame(raf.current); }, []);
 
   // Live ticks override the last-known backend prices.
-  const merged: Record<string, Quote> = {};
-  for (const [k, v] of Object.entries(baseline)) {
-    if (typeof v === 'number') merged[k.replace('-', '|')] = { ltp: v, dir: 'flat', updatedAt: 0 };
-  }
-  for (const [k, q] of Object.entries(quotes)) merged[k] = q;
-  for (const k of trackedKeys) {
-    if (!merged[k]) merged[k] = { dir: 'flat', updatedAt: 0 };
-  }
-  const alertFor = (k: string) => alerts.find((alert) => normalizeKey(alert.instrumentKey) === normalizeKey(k));
+  const merged = useMemo<Record<string, Quote>>(() => {
+    const result: Record<string, Quote> = {};
+    for (const [k, v] of Object.entries(baseline)) {
+      if (typeof v === 'number') result[k.replace('-', '|')] = { ltp: v, dir: 'flat', updatedAt: 0 };
+    }
+    for (const [k, q] of Object.entries(quotes)) result[k] = q;
+    for (const k of trackedKeys) {
+      if (!result[k]) result[k] = { dir: 'flat', updatedAt: 0 };
+    }
+    return result;
+  }, [baseline, quotes, trackedKeys]);
+  // Map lookup instead of a linear scan; first alert per key wins, matching the old find().
+  const alertsByKey = useMemo(() => {
+    const map = new Map<string, MarketAlert>();
+    for (const alert of alerts) {
+      const key = normalizeKey(alert.instrumentKey);
+      if (!map.has(key)) map.set(key, alert);
+    }
+    return map;
+  }, [alerts]);
+  const alertFor = (k: string) => alertsByKey.get(normalizeKey(k));
   const nameOf = (k: string) => alertFor(k)?.companyName || names[k] || names[k.replace('|', '-')];
   const allRows = Object.entries(merged);
 
@@ -1115,21 +1441,27 @@ export default function LiveMarketPage() {
   const resolvedLiveIndexKey = selectedIndex
     ? Object.keys(liveIndexes).find((key) => indexIdentity(key) === indexIdentity(selectedIndex)) ?? selectedIndex
     : null;
-  const rawConstituents = (resolvedLiveIndexKey ? liveIndexes[resolvedLiveIndexKey] ?? [] : []).filter((name) => name.trim());
-  const selectedConstituents = new Set(rawConstituents.map((companyName) => companyName.trim().toUpperCase()));
+  const rawConstituents = useMemo(
+    () => (resolvedLiveIndexKey ? liveIndexes[resolvedLiveIndexKey] ?? [] : []).filter((name) => name.trim()),
+    [resolvedLiveIndexKey, liveIndexes],
+  );
+  // Derived sets are memoised so the row filter below can be memoised too.
+  const { selectedConstituents, expandedConstituentTokens } = useMemo(() => {
+    const selected = new Set(rawConstituents.map((companyName) => companyName.trim().toUpperCase()));
+    // Expanded set containing both company names, symbol mappings, and stripped company words for robust constituent matching
+    const expanded = new Set<string>();
+    for (const c of rawConstituents) {
+      const upper = c.trim().toUpperCase();
+      expanded.add(upper);
+      const mappedSymbol = symbolFromCompanyMap(upper);
+      if (mappedSymbol) expanded.add(mappedSymbol.toUpperCase());
+      const words = companyWords(upper);
+      if (words.length > 0) expanded.add(words.join(' '));
+    }
+    return { selectedConstituents: selected, expandedConstituentTokens: expanded };
+  }, [rawConstituents]);
 
-  // Expanded set containing both company names, symbol mappings, and stripped company words for robust constituent matching
-  const expandedConstituentTokens = new Set<string>();
-  for (const c of rawConstituents) {
-    const upper = c.trim().toUpperCase();
-    expandedConstituentTokens.add(upper);
-    const mappedSymbol = symbolFromCompanyMap(upper);
-    if (mappedSymbol) expandedConstituentTokens.add(mappedSymbol.toUpperCase());
-    const words = companyWords(upper);
-    if (words.length > 0) expandedConstituentTokens.add(words.join(' '));
-  }
-
-  const rows = allRows
+  const rows = useMemo(() => allRows
     .filter(([key]) => {
       const alert = alertFor(key);
       const companyNameRaw = (alert?.companyName ?? nameOf(key) ?? '').trim();
@@ -1190,13 +1522,46 @@ export default function LiveMarketPage() {
         }
       }
       return (nameOf(keyA) ?? keyA).localeCompare(nameOf(keyB) ?? keyB);
-    });
-  const positiveSectorialChanges = sectorialChanges
-    .filter(({ chgValue }) => chgValue > 0)
-    .sort((a, b) => b.chgValue - a.chgValue);
-  const nonPositiveSectorialChanges = sectorialChanges
-    .filter(({ chgValue }) => chgValue <= 0)
-    .sort((a, b) => a.chgValue - b.chgValue);
+    }), [merged, alertsByKey, names, tab, selectedIndex, expandedConstituentTokens, selectedConstituents, momentumFilter, changeOrder]);
+  const sectorRankingsFresh = Boolean(
+    rankTimeline &&
+    rankTimeline.isDataFresh !== false &&
+    rankTimeline.minutesRecorded > 0 &&
+    (rankTimeline.snapshotTimes?.length ?? 0) > 0,
+  );
+  // Sector cards ranked by the live change value (largest first), not the API rankings, which lag.
+  // Each card's strip shows the full day's recorded minutes from the timeline.
+  const rankedSectorCards = useMemo(() => {
+    // One column per 5 minutes: the last recorded minute in each 5-minute bucket.
+    const buckets = new Map<number, string>();
+    for (const iso of rankTimeline?.snapshotTimes ?? []) {
+      const ms = Date.parse(iso);
+      if (!Number.isNaN(ms)) buckets.set(Math.floor(ms / (5 * 60_000)), iso);
+    }
+    const columns = sectorRankingsFresh ? [...buckets.values()] : [];
+    const cellsFor = (series: RankTimelineSeries): StripCell[] => {
+      const byMs = new Map<number, RankTimelinePoint>();
+      for (const point of series.points) {
+        const ms = point.time ? Date.parse(point.time) : NaN;
+        if (!Number.isNaN(ms)) byMs.set(ms, point);
+      }
+      return columns.map((time) => {
+        const point = byMs.get(Date.parse(time));
+        return { time, entry: point ? { rank: point.rank, percentage: point.percentage } : null };
+      });
+    };
+    const allSeries = sectorRankingsFresh ? rankTimeline?.series ?? [] : [];
+    return [...sectorialChanges]
+      .sort((a, b) => b.chgValue - a.chgValue)
+      .map(({ sectorName, chgValue }, i) => {
+        const mapped = indexForSector(sectorName);
+        const series = allSeries.find((s) => s.symbol === sectorName || (mapped?.key && s.symbol === mapped.key)) ??
+          allSeries.find((s) => compactIndexName(s.symbol) === compactIndexName(sectorName) || (mapped?.key && compactIndexName(s.symbol) === compactIndexName(mapped.key)));
+        const cells = series ? cellsFor(series) : [];
+        return { sectorName, chgValue, mapped, cells, position: i + 1, tone: sectorRankTone(i + 1) };
+      });
+  }, [sectorialChanges, rankTimeline, sectorRankingsFresh]);
+  const [todayChartOpen, setTodayChartOpen] = useState(false);
   const selectedRFactorStocks = stocksForIndex(indexParameterMap, selectedIndex);
   const selectedIndexNames = rawConstituents;
   const unmatchedRFactor = tab === 'indexes' && selectedIndex && selectedRFactorStocks && selectedIndexNames.length > 0
@@ -1217,24 +1582,7 @@ export default function LiveMarketPage() {
               </div>
               <div className="flex items-center gap-3">
                 <h1 className="text-3xl font-extrabold tracking-tight text-slate-900 md:text-4xl">Live Market</h1>
-                {nseTime && (
-                  <div
-                    title={inWindow ? 'NSE Market Open (09:15 - 15:30 IST)' : 'NSE Market Closed'}
-                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1 font-mono text-base font-bold tabular-nums shadow-sm transition-colors ${inWindow
-                      ? 'border-emerald-300 bg-emerald-50 text-emerald-700 shadow-emerald-500/10'
-                      : 'border-rose-300 bg-rose-50 text-rose-700 shadow-rose-500/10'
-                      }`}
-                  >
-                    <span
-                      className={`inline-block h-2 w-2 rounded-full ${inWindow ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'
-                        }`}
-                    />
-                    <span>{nseTime}</span>
-                    <span className="text-[10px] font-extrabold uppercase tracking-wider opacity-75">
-                      {inWindow ? 'IST' : 'CLOSED'}
-                    </span>
-                  </div>
-                )}
+                <LiveClockBadge inWindow={inWindow} />
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-3">
@@ -1301,9 +1649,18 @@ export default function LiveMarketPage() {
                 </h2>
                 <p className="text-xs font-medium text-slate-500">Live sectorial change</p>
               </div>
-              <span className={`rounded-full border px-2.5 py-1 text-xs font-semibold ${STATUS_STYLE[sectorialSocketStatus]}`}>
-                {SECTORIAL_SOCKET_LABEL[sectorialSocketStatus]}
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setTodayChartOpen(true)}
+                  className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
+                >
+                  Show today&apos;s graph
+                </button>
+                <span className={`rounded-full border px-2.5 py-1 text-xs font-semibold ${STATUS_STYLE[sectorialSocketStatus]}`}>
+                  {SECTORIAL_SOCKET_LABEL[sectorialSocketStatus]}
+                </span>
+              </div>
             </div>
             {sectorialError && sectorialChanges.length === 0 ? (
               <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-3 text-sm font-medium text-rose-700">
@@ -1319,113 +1676,52 @@ export default function LiveMarketPage() {
                 No sectorial changes available.
               </p>
             ) : (
-              <div className="space-y-4">
-                {[
-                  {
-                    label: 'Positive',
-                    changes: positiveSectorialChanges,
-                    rowBorder: 'border-emerald-500 bg-emerald-50',
-                    blockBorder: 'border-emerald-300',
-                    blockBackground: 'bg-emerald-100',
-                  },
-                  {
-                    label: 'Negative / flat',
-                    changes: nonPositiveSectorialChanges,
-                    rowBorder: 'border-rose-500 bg-rose-50',
-                    blockBorder: 'border-rose-300',
-                    blockBackground: 'bg-rose-100',
-                  },
-                ].map(({ label, changes, rowBorder, blockBorder, blockBackground }) => {
-                  const typedChanges = changes;
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-2">
+                {rankedSectorCards.map(({ sectorName, chgValue, mapped, cells, position, tone }) => {
+                  const adding = busyKey === mapped?.key;
                   return (
-                    <div key={label} className={`rounded-xl border-l-4 ${rowBorder} p-3`}>
-                      <div className="mb-2 text-xs font-extrabold uppercase tracking-wider text-slate-600">{label}</div>
-                      {typedChanges.length === 0 ? (
-                        <p className="text-sm font-medium text-slate-400">No sectors in this group.</p>
-                      ) : (
-                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                          {typedChanges.map(({ sectorName, chgValue }) => {
-                            const mapped = indexForSector(sectorName);
-                            const adding = busyKey === mapped?.key;
-                            const rankingsFresh = Boolean(
-                              sectorialRankings &&
-                              sectorialRankings.isDataFresh !== false &&
-                              sectorialRankings.minutesRecorded > 0 &&
-                              (sectorialRankings.snapshotTimes?.length ?? 0) > 0,
-                            );
-                            const rankList = rankingsFresh
-                              ? (sectorialRankings?.rankings?.[sectorName] ??
-                                (mapped?.key ? sectorialRankings?.rankings?.[mapped.key] : undefined) ??
-                                Object.entries(sectorialRankings?.rankings ?? {}).find(
-                                  ([k]) => compactIndexName(k) === compactIndexName(sectorName) || (mapped?.key && compactIndexName(k) === compactIndexName(mapped.key)),
-                                )?.[1])
-                              : undefined;
-                            return (
-                              <button
-                                key={sectorName}
-                                type="button"
-                                disabled={busyKey !== null}
-                                onClick={() => addSectorIndex(sectorName)}
-                                title={mapped ? (isIndexLive(mapped) ? `View ${mapped.name} stocks` : `Add ${mapped.name}`) : `No mapping for ${sectorName}. Add it manually.`}
-                                className={`flex min-h-28 flex-col justify-between gap-2.5 rounded-xl border-2 ${blockBorder} ${blockBackground} px-4 py-3.5 text-left transition hover:-translate-y-0.5 hover:shadow-md disabled:opacity-60`}
-                              >
-                                <div className="flex w-full items-center justify-between gap-3">
-                                  <span className="min-w-0 truncate text-base font-bold text-black">
-                                    {adding ? 'Adding…' : sectorName}
-                                  </span>
-                                  <span className="shrink-0 text-lg font-extrabold tabular-nums text-black">
-                                    {chgValue > 0 ? '+' : ''}{chgValue.toFixed(2)}%
-                                  </span>
-                                </div>
-                                {!rankingsFresh ? (
-                                  <div className="pt-1 text-[11px] font-bold text-slate-500">
-                                    ✕ Data not available yet
-                                  </div>
-                                ) : rankList && rankList.length > 0 && (
-                                  <div className="flex w-full items-center overflow-x-auto pt-1">
-                                    {Array.from({ length: 10 }, (_, i) => {
-                                      const entry = rankList[i];
-                                      const iso = sectorialRankings?.snapshotTimes?.[i];
-                                      const tip = iso ? `${formatIstMinute(iso)} IST` : `Minute ${i + 1}`;
-                                      return (
-                                        <div key={`${sectorName}-rank-slot-${i}`} className="flex items-center">
-                                          {entry === undefined ? (
-                                            <span className="inline-flex h-9 w-10 shrink-0 rounded-md border border-slate-300/80 bg-white/40" />
-                                          ) : (
-                                            <span
-                                              title={`${tip} · ${entry.percentage > 0 ? '+' : ''}${entry.percentage.toFixed(2)}%`}
-                                              className={`inline-flex h-9 min-w-10 shrink-0 flex-col items-center justify-center rounded-md px-1 text-[10px] font-extrabold leading-tight tabular-nums text-white shadow-sm ${entry.rank > 0 ? 'bg-emerald-600' : 'bg-rose-600'
-                                                }`}
-                                            >
-                                              <span>{entry.rank}</span>
-                                              <span className="my-0.5 h-px w-full bg-white/40" />
-                                              <span className="text-[9px] font-bold">
-                                                {entry.percentage > 0 ? '+' : ''}{entry.percentage.toFixed(2)}%
-                                              </span>
-                                            </span>
-                                          )}
-                                          {i < 9 && (
-                                            <span className="px-0.5 text-xs font-extrabold leading-none text-slate-700 select-none" aria-hidden="true">
-                                              →
-                                            </span>
-                                          )}
-                                        </div>
-                                      );
-                                    })}
-                                  </div>
-                                )}
-                              </button>
-                            );
-                          })}
+                    <button
+                      key={sectorName}
+                      type="button"
+                      disabled={busyKey !== null}
+                      onClick={() => addSectorIndex(sectorName)}
+                      title={mapped ? (isIndexLive(mapped) ? `View ${mapped.name} stocks` : `Add ${mapped.name}`) : `No mapping for ${sectorName}. Add it manually.`}
+                      className={`relative flex min-h-28 flex-col justify-between gap-2.5 rounded-xl border-2 ${chgValue > 0 ? 'border-emerald-300 bg-emerald-100' : 'border-rose-300 bg-rose-100'} px-4 py-3.5 text-left transition hover:-translate-y-0.5 hover:shadow-md disabled:opacity-60`}
+                    >
+                      <span
+                        title={`Live rank ${position}`}
+                        className={`absolute -right-2 -top-2 z-10 inline-flex h-7 min-w-7 items-center justify-center rounded-full px-2 text-xs font-extrabold tabular-nums shadow-md ring-2 ring-white ${SECTOR_RANK_STYLE[tone]}`}
+                      >
+                        {position}
+                      </span>
+                      <div className="flex w-full items-center justify-between gap-3">
+                        <span className="min-w-0 truncate text-base font-bold text-black">
+                          {adding ? 'Adding…' : sectorName}
+                        </span>
+                        <span className="shrink-0 text-lg font-extrabold tabular-nums text-black">
+                          {chgValue > 0 ? '+' : ''}{chgValue.toFixed(2)}%
+                        </span>
+                      </div>
+                      {mapped?.key === 'NIFTY_MEDIA' && (
+                        <div className="text-xs font-bold text-slate-700">No stocks with options</div>
+                      )}
+                      {!sectorRankingsFresh ? (
+                        <div className="pt-1 text-[11px] font-bold text-slate-500">
+                          ✕ Data not available yet
+                        </div>
+                      ) : cells.length > 0 && (
+                        <div className="w-full pt-1">
+                          <RankStrip cells={cells} />
                         </div>
                       )}
-                    </div>
+                    </button>
                   );
                 })}
               </div>
             )}
           </section>
         )}
+        <TodayIndexChart open={todayChartOpen} onOpenChange={setTodayChartOpen} backendBase={backendBase} />
         {!inWindow && rows.length > 0 && (
           <p className="mb-4 text-sm text-gray-500">Market closed – showing last known prices. Live feed runs Mon–Fri, 9:14 AM – 3:31 PM IST.</p>
         )}
@@ -1510,8 +1806,6 @@ export default function LiveMarketPage() {
             )}
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
               {rows.map(([key, q]) => {
-                const change = q.ltp !== undefined && q.cp ? q.ltp - q.cp : undefined;
-                const pct = change !== undefined && q.cp ? (change / q.cp) * 100 : undefined;
                 const alert = alertFor(key);
                 const gapKey = normalizeKey(alert?.instrumentKey ?? key);
                 const gapInfo = gapByInstrument[gapKey] ?? gapByInstrument[gapKey.split('|').pop() ?? ''];
@@ -1528,246 +1822,32 @@ export default function LiveMarketPage() {
                 const gapRupees = open915 !== undefined && q.cp ? open915 - q.cp : undefined;
                 const displayCandles = streamCandles && streamCandles.length > 0
                   ? streamCandles
-                  : gapInfo?.candles ?? [];
-                const candleStreaks = displayCandles.reduce<Array<{ up: boolean; count: number }>>((acc, candle, idx) => {
-                  const up = candle.close >= candle.open;
-                  const prev = acc[idx - 1];
-                  const count = prev && prev.up === up ? prev.count + 1 : 1;
-                  acc.push({ up, count });
-                  return acc;
-                }, []);
-                const color = change === undefined ? 'text-gray-700' : change >= 0 ? 'text-green-600' : 'text-red-600';
-                const border = change === undefined ? 'border-slate-200' : change >= 0 ? 'border-emerald-200' : 'border-rose-200';
+                  : gapInfo?.candles ?? EMPTY_CANDLES;
                 const target = alert?.targetPrice || levels[key]?.targetPrice;
                 const entry = alert?.entryPrice || levels[key]?.entryPrice;
                 const sl = alert?.stopLoss || levels[key]?.stopLoss;
-                const isIndex = key.includes('NIFTY');
-                const canDelete = !isIndex;
                 const param3 = param3ForCompany(stocksForIndex(indexParameterMap, selectedIndex), nameOf(key) ?? '');
                 return (
-                  <div
+                  <LiveStockCard
                     key={key}
-                    className={`group relative overflow-hidden rounded-2xl border ${border} bg-white p-5 shadow-[0_5px_20px_rgba(15,23,42,0.05)] transition duration-200 hover:-translate-y-1 hover:shadow-[0_14px_32px_rgba(15,23,42,0.12)]`}
-                  >
-                    <div className={`absolute inset-x-0 top-0 h-1 ${change === undefined ? 'bg-slate-200' : change >= 0 ? 'bg-gradient-to-r from-emerald-300 to-teal-500' : 'bg-gradient-to-r from-rose-300 to-red-500'}`} />
-                    {canDelete && (
-                      <button
-                        type="button"
-                        disabled={busyKey === key}
-                        onClick={() => alert && void removeInstrument(alert)}
-                        className="absolute right-3 top-3 z-10 rounded-md border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
-                      >
-                        {busyKey === key ? 'Deleting…' : 'Delete'}
-                      </button>
-                    )}
-                    {/* key=updatedAt restarts the flash animation on every tick */}
-                    <div
-                      key={q.updatedAt}
-                      className={`rounded-lg px-1 py-2 ${q.dir === 'up' ? 'lm-flash-up' : q.dir === 'down' ? 'lm-flash-down' : ''}`}
-                    >
-                      <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 ${canDelete ? 'pr-16' : ''}`}>
-                        <div className="min-w-0 truncate text-sm font-bold tracking-wide text-slate-700">{nameOf(key) ?? key}</div>
-                        {!isIndex && (
-                          <a
-                            href={chartUrlForInstrument(normalizeKey(alert?.instrumentKey || key), {
-                              entry: entry || undefined,
-                              target: target || undefined,
-                              stopLoss: sl || undefined,
-                            })}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="shrink-0 text-[11px] font-bold text-cyan-700 underline underline-offset-2 hover:text-cyan-900"
-                          >
-                            Chart
-                          </a>
-                        )}
-                        <Link
-                          href={`/alerts/live-market/profile?${new URLSearchParams({ instrumentKey: normalizeKey(alert?.instrumentKey || key), name: nameOf(key) ?? key }).toString()}`}
-                          className="shrink-0 text-[11px] font-bold text-cyan-700 underline underline-offset-2 hover:text-cyan-900"
-                        >
-                          Profile
-                        </Link>
-                      </div>
-                      {param3 !== undefined && (
-                        <div className={`mt-1 text-xs font-bold tabular-nums ${param3 >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
-                          R factor {param3 >= 0 ? '+' : ''}{param3.toFixed(2)}
-                        </div>
-                      )}
-                      <div className="mb-4 mt-5 flex items-end justify-between gap-2">
-                        <div className={`text-3xl font-extrabold tracking-tight tabular-nums ${color}`}>
-                          {q.ltp?.toFixed(2) ?? '—'}
-                        </div>
-                        {q.dir !== 'flat' && (
-                          <span className={`mb-1 rounded-md px-2 py-1 text-xs font-bold ${q.dir === 'up' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}>
-                            {q.dir === 'up' ? '▲ TICK UP' : '▼ TICK DOWN'}
-                          </span>
-                        )}
-                      </div>
-                      {displayCandles.length > 0 && (
-                        <div className="relative mt-5 border-y-2 border-slate-300 py-3">
-                          <button
-                            type="button"
-                            aria-label="Scroll 3 candles left"
-                            onClick={() => {
-                              const el = candleStripRefs.current[key];
-                              if (!el) return;
-                              const next = Math.max(0, el.scrollLeft - 396);
-                              el.scrollLeft = next;
-                              candleScrollPositionsRef.current[key] = next;
-                            }}
-                            className="absolute left-0 top-1/2 z-10 flex h-7 w-5 -translate-y-1/2 items-center justify-center rounded-r-md border border-l-0 border-slate-300 bg-white/90 text-sm font-extrabold text-slate-700 shadow-sm hover:bg-slate-100"
-                          >
-                            ‹
-                          </button>
-                          <button
-                            type="button"
-                            aria-label="Scroll 3 candles right"
-                            onClick={() => {
-                              const el = candleStripRefs.current[key];
-                              if (!el) return;
-                              const next = Math.min(el.scrollWidth - el.clientWidth, el.scrollLeft + 396);
-                              el.scrollLeft = next;
-                              candleScrollPositionsRef.current[key] = next;
-                            }}
-                            className="absolute right-0 top-1/2 z-10 flex h-7 w-5 -translate-y-1/2 items-center justify-center rounded-l-md border border-r-0 border-slate-300 bg-white/90 text-sm font-extrabold text-slate-700 shadow-sm hover:bg-slate-100"
-                          >
-                            ›
-                          </button>
-                          <div
-                            ref={(el) => {
-                              candleStripRefs.current[key] = el;
-                              if (!el) return;
-                              const prevCount = candleCountRef.current[key] ?? 0;
-                              const currCount = displayCandles.length;
-                              if (currCount > prevCount) {
-                                candleCountRef.current[key] = currCount;
-                                el.scrollLeft = el.scrollWidth;
-                                candleScrollPositionsRef.current[key] = el.scrollLeft;
-                                return;
-                              }
-                              const saved = candleScrollPositionsRef.current[key];
-                              if (saved !== undefined) {
-                                el.scrollLeft = saved;
-                              }
-                            }}
-                            onScroll={(e) => {
-                              candleScrollPositionsRef.current[key] = e.currentTarget.scrollLeft;
-                            }}
-                            className="flex items-center gap-1.5 overflow-x-auto px-4 pb-1"
-                          >
-                            {displayCandles.map((candle, idx) => {
-                              const up = candle.close >= candle.open;
-                              const tone = up ? 'text-green-700' : 'text-red-700';
-                              const ink = up ? 'bg-green-600' : 'bg-red-600';
-                              const frame = up ? 'border-green-700' : 'border-red-700';
-                              const isLive = 'complete' in candle && candle.complete === false;
-                              const enriched = candle as EnrichedLiveCandle;
-                              const lastGlow = enriched.lastGlow;
-                              const glowKey = enriched.lastGlowTimestamp ?? 0;
-                              const vol = 'volume' in candle && typeof candle.volume === 'number' ? candle.volume : undefined;
-                              const streak = candleStreaks[idx];
-
-                              const highFlashClass = lastGlow === 'high-up' ? 'candle-flash-high' : '';
-                              const lowFlashClass = lastGlow === 'low-down' ? 'candle-flash-low' : '';
-                              const boxFlashClass = lastGlow === 'close-up' ? 'candle-box-flash-up' : lastGlow === 'close-down' ? 'candle-box-flash-down' : '';
-
-                              const box = `mx-auto flex h-5 w-16 items-center justify-center rounded border text-center text-[11px] font-bold leading-none tabular-nums transition-all ${tone} ${frame} ${boxFlashClass}`;
-                              const topValue = up ? candle.close : candle.open;
-                              const bottomValue = up ? candle.open : candle.close;
-                              const ocPct = candle.open > 0 ? ((candle.close - candle.open) / candle.open) * 100 : undefined;
-
-                              return (
-                                <Fragment key={`${candle.label}-${idx}`}>
-                                  {idx > 0 && streak && (
-                                    <div className="mt-8 -mx-1 flex shrink-0 items-center justify-center self-center">
-                                      <span
-                                        title={
-                                          streak.count >= 2
-                                            ? `${streak.count} consecutive ${streak.up ? 'green' : 'red'} candles`
-                                            : `Next candle ${streak.up ? 'green' : 'red'}`
-                                        }
-                                        className={`inline-flex items-center justify-center whitespace-nowrap rounded-full border px-1 py-0.5 text-[10px] font-extrabold leading-none tabular-nums ${streak.up
-                                            ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
-                                            : 'border-rose-300 bg-rose-50 text-rose-700'
-                                          }`}
-                                      >
-                                        <span className="text-sm leading-none">{streak.up ? '↗' : '↘'}</span>
-                                        {streak.count >= 2 && <span>{streak.count}x</span>}
-                                      </span>
-                                    </div>
-                                  )}
-                                  <div key={`${candle.label}-${glowKey}`} className="w-20 shrink-0 pt-1">
-                                    <div className={`${box} relative`}>
-                                      {candle.label}
-                                      {isLive && (
-                                        <span className="absolute -top-1 -right-1 flex h-2 w-2">
-                                          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                                          <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-                                        </span>
-                                      )}
-                                    </div>
-                                    <div className={`${box} mb-4 mt-1`}>
-                                      {ocPct === undefined ? '—' : `${ocPct >= 0 ? '+' : ''}${ocPct.toFixed(2)}%`}
-                                    </div>
-                                    <div className={`mb-1 text-center text-[10px] font-bold leading-none tabular-nums transition-all ${tone} ${highFlashClass}`}>
-                                      {candle.high.toFixed(2)}
-                                    </div>
-                                    <div className={`relative flex h-32 justify-center ${tone}`}>
-                                      <div className="flex h-32 flex-col items-center">
-                                        <div className={`h-6 w-px ${ink}`} />
-                                        <div className={`h-20 w-3 rounded-[2px] ${ink}`} />
-                                        <div className={`h-6 w-px ${ink}`} />
-                                      </div>
-                                      <span className="absolute top-6 left-1/2 ml-2 -translate-y-1/2 text-[10px] font-bold leading-none tabular-nums">{topValue.toFixed(2)}</span>
-                                      <span className="absolute bottom-6 left-1/2 ml-2 translate-y-1/2 text-[10px] font-bold leading-none tabular-nums">{bottomValue.toFixed(2)}</span>
-                                    </div>
-                                    <div className={`mt-1 text-center text-[10px] font-bold leading-none tabular-nums transition-all ${tone} ${lowFlashClass}`}>
-                                      {candle.low.toFixed(2)}
-                                    </div>
-                                    <div className="mt-1.5 text-center text-[10px] font-bold leading-none tabular-nums text-slate-500">
-                                      Vol {formatVolume(vol)}
-                                    </div>
-                                  </div>
-                                </Fragment>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      )}
-                      {gapPercent !== undefined ? (
-                        <div className={`mt-2 flex items-center justify-between border-b-2 border-slate-300 pb-2`}>
-                          <span className={`text-[11px] font-bold uppercase tracking-wide ${gapPercent > 0 ? 'text-emerald-700' : gapPercent < 0 ? 'text-rose-700' : 'text-slate-500'}`}>
-                            {gapPercent > 0 ? 'Gap up' : gapPercent < 0 ? 'Gap down' : 'Flat open'}
-                          </span>
-                          <span className={`text-xs font-extrabold tabular-nums ${gapPercent > 0 ? 'text-emerald-700' : gapPercent < 0 ? 'text-rose-700' : 'text-slate-500'}`}>
-                            {gapRupees !== undefined ? `${gapRupees > 0 ? '+' : gapRupees < 0 ? '-' : ''}₹${Math.abs(gapRupees).toFixed(2)}` : ''}
-                            {` (${gapPercent > 0 ? '+' : ''}${gapPercent.toFixed(2)}%)`}
-                          </span>
-                        </div>
-                      ) : (
-                        <div className="mt-2 border-b-2 border-slate-300 pb-2 text-left text-[11px] font-bold uppercase tracking-wider text-gray-400">
-                          {q.cp ? 'Waiting for 9:15 open' : 'Waiting for prev close'}
-                        </div>
-                      )}
-                      <div className="flex items-center justify-between border-b-2 border-slate-300 py-2">
-                        <span className="text-xs font-medium text-slate-400">DAY CHANGE</span>
-                        <span className={`text-sm font-bold tabular-nums ${color}`}>
-                          {change !== undefined && pct !== undefined ? `${change >= 0 ? '+' : ''}${change.toFixed(2)}  (${pct.toFixed(2)}%)` : '—'}
-                        </span>
-                      </div>
-
-                      {(target || entry || sl) && (
-                        <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] font-semibold text-slate-500 border-b-2 pb-2 border-slate-300">
-                          <span className="text-green-600">T {target || '—'}</span>
-                          <span className="text-amber-600">E {entry || '—'}</span>
-                          <span className="text-red-600">SL {sl || '—'}</span>
-                        </div>
-                      )}
-                      {q.dir === 'flat' && (
-                        <div className="mt-3 text-right text-[11px] font-semibold uppercase tracking-wider text-slate-400">Waiting for tick</div>
-                      )}
-                    </div>
-                  </div>
+                    rowKey={key}
+                    q={q}
+                    companyName={nameOf(key)}
+                    chartInstrumentKey={normalizeKey(alert?.instrumentKey || key)}
+                    alert={alert}
+                    gapPercent={gapPercent}
+                    gapRupees={gapRupees}
+                    displayCandles={displayCandles}
+                    target={target}
+                    entry={entry}
+                    sl={sl}
+                    param3={param3}
+                    busy={busyKey === key}
+                    onRemove={handleRemoveInstrument}
+                    candleStripRefs={candleStripRefs}
+                    candleCountRef={candleCountRef}
+                    candleScrollPositionsRef={candleScrollPositionsRef}
+                  />
                 );
               })}
             </div>

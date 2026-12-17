@@ -26,17 +26,6 @@ function formatLabel(startTime: string): string {
   return startTime;
 }
 
-function matchesRain(instrumentKey: string, names?: Record<string, string>): boolean {
-  if (!instrumentKey) return false;
-  const upperKey = instrumentKey.toUpperCase();
-  if (upperKey.includes('RAIN') || upperKey.includes('INE855B01025')) return true;
-  if (names) {
-    const name = (names[instrumentKey] || names[instrumentKey.replace('-', '|')] || names[instrumentKey.replace('|', '-')])?.toUpperCase();
-    if (name && name.includes('RAIN')) return true;
-  }
-  return false;
-}
-
 /**
  * Manages 5-minute real-time candles from backend stream (/topic/candles) and snapshot (/api/candles/snapshot).
  */
@@ -110,11 +99,6 @@ export function useLiveCandles(backendBase: string, enabled = true, names?: Reco
       }
       const data = (await res.json()) as Record<string, CandlePoint[]>;
       if (data && typeof data === 'object' && !Array.isArray(data)) {
-        for (const [k, list] of Object.entries(data)) {
-          if (matchesRain(k, names)) {
-            console.log('[RAIN SNAPSHOT CANDLES]', k, list);
-          }
-        }
         applyCandleMap(data);
       }
     } catch (e) {
@@ -141,13 +125,6 @@ export function useLiveCandles(backendBase: string, enabled = true, names?: Reco
     try {
       const payload = JSON.parse(raw) as LiveCandleUpdateMessage;
       if (payload && payload.candles && typeof payload.candles === 'object' && !Array.isArray(payload.candles)) {
-        for (const [k, list] of Object.entries(payload.candles)) {
-          if (matchesRain(k, names) && Array.isArray(list)) {
-            for (const c of list) {
-              console.log(`[RAIN CANDLE TICK] ${k} ${c.startTime}->${c.endTime} O:${c.open} H:${c.high} L:${c.low} C:${c.close} Vol:${c.volume} complete:${c.complete}`);
-            }
-          }
-        }
         applyCandleMap(payload.candles);
         void fetchSnapshot();
       }
