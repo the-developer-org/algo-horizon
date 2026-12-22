@@ -130,7 +130,7 @@ function LayoutContent({ children }: Readonly<{ children: React.ReactNode }>) {
             </div>
           </header>
           {pathname === "/" && <AppNavigationGrid />}
-          <main className={`app-content${pathname === "/alerts/live-market" || pathname?.startsWith("/alerts/live-market/") ? " app-content-wide" : ""}`}>{children}</main>
+          <main className={`app-content${pathname === "/alerts/live-market" || pathname?.startsWith("/alerts/live-market/") || pathname?.startsWith("/alerts/historical-monitoring") ? " app-content-wide" : ""}`}>{children}</main>
         </div>
       </MarketDataProvider>
     </DeepDiveProvider>
