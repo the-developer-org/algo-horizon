@@ -11,7 +11,7 @@ import { decodeUpstoxFeed } from '@/lib/upstoxFeed';
 import type { RawMessage } from '@/lib/marketDataSocket';
 import { InstrumentQuote } from '../InstrumentQuote';
 import { DerivativePicker, InstrumentKindTabs, modalTheme } from '../InstrumentPicker';
-import { indexForSector, INSTRUMENT_TABS, sessionClose, todaySessionClose, type InstrumentTab } from '../instrumentCatalog';
+import { indexForSector, INSTRUMENT_TABS, sessionClose, todaySessionClose, type IndexInstrument, type InstrumentTab } from '../instrumentCatalog';
 import TodayIndexChart from './TodayIndexChart';
 import RankStrip, { type StripCell } from './RankStrip';
 
@@ -912,6 +912,8 @@ export default function LiveMarketPage() {
   const [sectorialError, setSectorialError] = useState<string | null>(null);
   const [sectorialSocketStatus, setSectorialSocketStatus] = useState<'connecting' | 'connected' | 'disconnected' | 'error'>('connecting');
   const [indexParameterMap, setIndexParameterMap] = useState<Record<string, Record<string, number>>>({});
+  // Favourite index name -> instrument key (from /api/index/get-mapping), used to read live index ticks.
+  const [indexKeyMap, setIndexKeyMap] = useState<Record<string, string>>({});
   const [rankTimeline, setRankTimeline] = useState<RankTimelineResponse | null>(null);
   const candleScrollPositionsRef = useRef<Record<string, number>>({});
   const candleCountRef = useRef<Record<string, number>>({});
@@ -1011,6 +1013,22 @@ export default function LiveMarketPage() {
       }),
       loadLiveIndexes()
     ]);
+    return () => { active = false; };
+  }, [backendBase]);
+
+  useEffect(() => {
+    let active = true;
+    fetch(`${backendBase}/api/index/get-mapping`, { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { keyMap?: unknown } | null) => {
+        if (!active || !data || typeof data.keyMap !== 'object' || data.keyMap === null) return;
+        const next: Record<string, string> = {};
+        for (const [name, key] of Object.entries(data.keyMap as Record<string, unknown>)) {
+          if (typeof key === 'string' && key) next[name] = key;
+        }
+        setIndexKeyMap(next);
+      })
+      .catch((e) => console.error('Could not load index key mapping:', e));
     return () => { active = false; };
   }, [backendBase]);
 
@@ -1562,6 +1580,24 @@ export default function LiveMarketPage() {
       });
   }, [sectorialChanges, rankTimeline, sectorRankingsFresh]);
   const [todayChartOpen, setTodayChartOpen] = useState(false);
+
+  // Live index value from the websocket: LTP, previous close (cp) and algo % = (LTP - cp) / cp * 100.
+  const algoQuoteFor = (index: IndexInstrument) => {
+    const wanted = new Set([index.key, index.name, index.instrumentKey].map(indexIdentity));
+    const mappedKey = Object.entries(indexKeyMap).find(([name]) => wanted.has(indexIdentity(name)))?.[1];
+    const instrumentKey = mappedKey ?? index.instrumentKey;
+    const quote = quotes[normalizeKey(instrumentKey)];
+    const ltp = quote?.ltp;
+    const prevClose = quote?.cp;
+    const algoPct = ltp !== undefined && prevClose !== undefined && prevClose > 0
+      ? ((ltp - prevClose) / prevClose) * 100
+      : undefined;
+    return { ltp, prevClose, algoPct };
+  };
+  const formatIndexPrice = (value?: number) =>
+    value === undefined ? '—' : value.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const formatSignedPct = (value?: number) =>
+    value === undefined ? '—' : `${value > 0 ? '+' : ''}${value.toFixed(2)}%`;
   const selectedRFactorStocks = stocksForIndex(indexParameterMap, selectedIndex);
   const selectedIndexNames = rawConstituents;
   const unmatchedRFactor = tab === 'indexes' && selectedIndex && selectedRFactorStocks && selectedIndexNames.length > 0
@@ -1679,6 +1715,7 @@ export default function LiveMarketPage() {
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-2">
                 {rankedSectorCards.map(({ sectorName, chgValue, mapped, cells, position, tone }) => {
                   const adding = busyKey === mapped?.key;
+                  const live = mapped ? algoQuoteFor(mapped) : undefined;
                   return (
                     <button
                       key={sectorName}
@@ -1698,10 +1735,26 @@ export default function LiveMarketPage() {
                         <span className="min-w-0 truncate text-base font-bold text-black">
                           {adding ? 'Adding…' : sectorName}
                         </span>
-                        <span className="shrink-0 text-lg font-extrabold tabular-nums text-black">
-                          {chgValue > 0 ? '+' : ''}{chgValue.toFixed(2)}%
+                        <span className="flex shrink-0 items-baseline gap-2">
+                          <span className="text-lg font-extrabold tabular-nums text-black">
+                            {chgValue > 0 ? '+' : ''}{chgValue.toFixed(2)}%
+                          </span>
+                          {live && (
+                            <span
+                              title="Algo % = (live index value − previous close) / previous close × 100"
+                              className={`text-sm font-extrabold tabular-nums ${live.algoPct === undefined ? 'text-slate-500' : live.algoPct >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}
+                            >
+                              algo {formatSignedPct(live.algoPct)}
+                            </span>
+                          )}
                         </span>
                       </div>
+                      {live && (
+                        <div className="flex w-full flex-wrap gap-x-4 gap-y-0.5 text-[11px] font-semibold tabular-nums text-slate-700">
+                          <span>Current value: <span className="font-bold text-black">{formatIndexPrice(live.ltp)}</span></span>
+                          <span>Prev close: <span className="font-bold text-black">{formatIndexPrice(live.prevClose)}</span></span>
+                        </div>
+                      )}
                       {mapped?.key === 'NIFTY_MEDIA' && (
                         <div className="text-xs font-bold text-slate-700">No stocks with options</div>
                       )}
