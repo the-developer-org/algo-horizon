@@ -75,27 +75,37 @@ function gapBadgeTone(openPct: number) {
 }
 
 // Algo picks at 9:25 (Sector selection handoff). Values are % change vs yesterday's close; rank 1 = highest of 16.
-// Golden: still rising at 9:25. Silver: a slight dip (0.10 or less) from 9:20, a possible retest.
+// Golden: still rising at 9:25. Silver: a dip from 9:20 under half the Open-to-9:20 rise.
+// Bronze: a dip from half to 75% of that rise. Each band keeps the other checks (Open above 0, 9:20 above Open, min rise).
 // minLevel: at least one of the 9:20 or 9:25 values must be at this or higher for the band (Open and 9:30 are not checked; Open must be above 0).
 const PICK_CONFIG = {
   minRise: 0.05,
   totalRanked: 16,
   exclude: ['Nifty 50'],
-  minLevel: { golden: 0.30, silver: 0.25 },
+  minLevel: { golden: 0.30, silver: 0.25, bronze: 0.25 },
 };
 
 type PickInput = { key: string; name: string; open: number; c920: number; c925: number; rankOpen: number; rank925: number };
-type Pick = PickInput & { tier: 'golden' | 'silver'; dip: number; score: number };
+type Pick = PickInput & { tier: 'golden' | 'silver' | 'bronze'; dip: number; score: number };
 
 function selectSectors(rows: PickInput[], cfg = PICK_CONFIG) {
   const bp = (x: number) => Math.round(x * 100); // whole hundredths, avoids float errors
+  // Band from the 9:25 move. Dip = 9:20 minus 9:25, rise = 9:20 minus Open; both in whole hundredths.
+  // Silver: dip under half the rise. Bronze: dip from half up to 75% of the rise. Anything bigger is not picked.
+  const tierOf = (r: PickInput): Pick['tier'] | null => {
+    if (bp(r.c925) > bp(r.c920)) return 'golden';
+    const rise = bp(r.c920) - bp(r.open);
+    const dip = bp(r.c920) - bp(r.c925);
+    if (2 * dip < rise) return 'silver';
+    if (2 * dip >= rise && 4 * dip <= 3 * rise) return 'bronze';
+    return null;
+  };
   const q = rows.filter((r) => {
     if (cfg.exclude.includes(r.name)) return false;
-    // Dip from 9:20 to 9:25 must be less than half of the rise from Open to 9:20 (a rising 9:25 has no dip, so it passes).
-    const dipOk = 2 * (bp(r.c920) - bp(r.c925)) < bp(r.c920) - bp(r.open);
-    if (!(bp(r.open) > 0 && bp(r.c920) > bp(r.open) && dipOk && bp(r.c925) - bp(r.open) >= bp(cfg.minRise))) return false;
-    // Band minimum at 9:20 or 9:25 (at least one must pass; Open is not checked): Golden is still rising at 9:25 (9:25 > 9:20); Silver is the dip case.
-    const tier: Pick['tier'] = bp(r.c925) > bp(r.c920) ? 'golden' : 'silver';
+    if (!(bp(r.open) > 0 && bp(r.c920) > bp(r.open) && bp(r.c925) - bp(r.open) >= bp(cfg.minRise))) return false;
+    const tier = tierOf(r);
+    if (!tier) return false;
+    // Band minimum at 9:20 or 9:25 (at least one must pass; Open is not checked).
     const floor = bp(cfg.minLevel[tier]);
     return bp(r.c920) >= floor || bp(r.c925) >= floor;
   });
@@ -104,7 +114,7 @@ function selectSectors(rows: PickInput[], cfg = PICK_CONFIG) {
   const n = cfg.totalRanked;
   const scored: Pick[] = q.map((r) => ({
     ...r,
-    tier: (bp(r.c925) > bp(r.c920) ? 'golden' : 'silver') as Pick['tier'],
+    tier: tierOf(r) as Pick['tier'],
     dip: Math.max(bp(r.c920) - bp(r.c925), 0) / 100,
     score: (bp(r.c925) / maxLevel
       + (bp(r.c925) - bp(r.open)) / maxRise
@@ -114,6 +124,7 @@ function selectSectors(rows: PickInput[], cfg = PICK_CONFIG) {
   return {
     golden: scored.filter((s) => s.tier === 'golden'),
     silver: scored.filter((s) => s.tier === 'silver'),
+    bronze: scored.filter((s) => s.tier === 'bronze'),
   };
 }
 
@@ -367,7 +378,10 @@ export default function HistoricalMonitoringClient() {
     return selectSectors(rows);
   }, [alphabeticalIndexEntries, checkpointRanks]);
 
-  const pickedKeys = useMemo(() => new Set([...picks.golden, ...picks.silver].map((pick) => pick.key)), [picks]);
+  const pickedKeys = useMemo(
+    () => new Set([...picks.golden, ...picks.silver, ...picks.bronze].map((pick) => pick.key)),
+    [picks],
+  );
   const waitingFor925 = !alphabeticalIndexEntries.some(([, index]) => typeof index.change?.pct925 === 'number');
 
   // Algo on: the single picks section above, and every other index under Not recommended.
@@ -380,25 +394,36 @@ export default function HistoricalMonitoringClient() {
   const renderPick = (pick: Pick) => {
     const index = day?.indexes[pick.key];
     const golden = pick.tier === 'golden';
+    const bronze = pick.tier === 'bronze';
     const active = pick.key === selectedIndex;
+    const cardColours = golden
+      ? 'border-amber-400 bg-amber-50'
+      : bronze
+        ? 'border-[#b87333] bg-[#f6e7d8]'
+        : 'border-slate-400 bg-slate-100';
+    const badgeColours = golden
+      ? 'border-amber-500 bg-amber-100 text-amber-800'
+      : bronze
+        ? 'border-[#b87333] bg-[#e9c39b] text-[#4a2a10]'
+        : 'border-slate-500 bg-white text-slate-700';
     return (
       <button
         key={pick.key}
         type="button"
         onClick={() => setSelectedIndex(pick.key)}
         aria-pressed={active}
-        className={`flex flex-col gap-2 rounded-xl border-2 ${golden ? 'border-amber-400 bg-amber-50' : 'border-slate-400 bg-slate-100'} px-4 py-3 text-left transition hover:-translate-y-0.5 hover:shadow-md ${active ? 'ring-2 ring-slate-800' : ''}`}
+        className={`flex flex-col gap-2 rounded-xl border-2 ${cardColours} px-4 py-3 text-left transition hover:-translate-y-0.5 hover:shadow-md ${active ? 'ring-2 ring-slate-800' : ''}`}
       >
         <div className="flex items-center justify-between gap-2">
           <span className="truncate text-base font-bold text-black">{pick.name}</span>
-          <span
-            className={`shrink-0 rounded-full border px-2 py-0.5 text-xs font-extrabold ${golden ? 'border-amber-500 bg-amber-100 text-amber-800' : 'border-slate-500 bg-white text-slate-700'}`}
-          >
-            {golden ? 'Golden' : 'Silver'}
+          <span className={`shrink-0 rounded-full border px-2 py-0.5 text-xs font-extrabold ${badgeColours}`}>
+            {golden ? 'Golden' : bronze ? 'Bronze' : 'Silver'}
           </span>
         </div>
         <div className="flex items-baseline justify-between text-xs font-semibold text-slate-700">
-          <span>Score <span className="font-extrabold tabular-nums text-black">{pick.score.toFixed(2)}</span></span>
+          <span className={`font-extrabold ${golden ? 'text-amber-900' : bronze ? 'text-[#4a2a10]' : 'text-slate-900'}`}>
+            S Factor <span className="tabular-nums">{pick.score.toFixed(2)}</span>
+          </span>
           {!golden && <span>dip <span className="font-extrabold tabular-nums text-black">{pick.dip.toFixed(2)}</span></span>}
         </div>
         <div className="grid grid-cols-3 gap-2 text-center">
@@ -426,17 +451,18 @@ export default function HistoricalMonitoringClient() {
     <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" aria-label="Algo picks">
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="text-sm font-extrabold text-slate-900">Algo picks · 9:25</h3>
-        <span className="text-xs font-semibold text-slate-500">Golden first, then Silver</span>
+        <span className="text-xs font-semibold text-slate-500">Golden, then Silver, then Bronze</span>
       </div>
       {waitingFor925 ? (
         <p className="text-sm font-medium text-slate-500">Waiting for 9:25</p>
-      ) : picks.golden.length === 0 && picks.silver.length === 0 ? (
+      ) : picks.golden.length === 0 && picks.silver.length === 0 && picks.bronze.length === 0 ? (
         <p className="text-sm font-bold text-slate-700">No trade</p>
       ) : (
         <div className="grid gap-4">
           {([
             ['Golden', picks.golden],
             ['Silver', picks.silver],
+            ['Bronze', picks.bronze],
           ] as const).map(([band, list]) => (
             <div key={band}>
               <h4 className="mb-2 text-xs font-extrabold text-slate-700">{band} · {list.length}</h4>
