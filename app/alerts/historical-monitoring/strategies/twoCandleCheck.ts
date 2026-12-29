@@ -2,7 +2,8 @@
 // Candle 1 = the 09:15 five-minute candle (09:15 to 09:19), candle 2 = the 09:20 candle (09:20 to 09:24).
 // Uses only OHLC. Each candle gets a health score out of 100:
 //   Body strength 40 + close position 35 + opposing wick control 25.
-// HEALTHY: score 70 or more. MODERATE: 55 to under 70. UNHEALTHY: under 55.
+// HEALTHY: score 70 or more. MODERATE: 40 to under 70. UNHEALTHY: under 40.
+// Candle 1 must be HEALTHY. Candle 2 only needs MODERATE or better.
 // Bullish needs both candles GREEN, bearish needs both RED. Any doji, mixed colour or invalid candle is rejected.
 // GOLDEN: both candles HEALTHY. SILVER: candle 1 HEALTHY and candle 2 MODERATE. Anything else is REJECTED.
 
@@ -83,7 +84,7 @@ export function scoreCandle(c: Candle): CandleReport {
   const wickScore = colour === 'RED' ? 25 * (1 - lowerPct / 100) : 25 * (1 - upperPct / 100);
   const score = bodyScore + closeScore + wickScore;
 
-  const health: Health = score >= 70 ? 'HEALTHY' : score >= 55 ? 'MODERATE' : 'UNHEALTHY';
+  const health: Health = score >= 70 ? 'HEALTHY' : score >= 40 ? 'MODERATE' : 'UNHEALTHY';
   const { shape, note } = shapeOf(colour, bodyPct, upperPct, lowerPct);
   return { colour, score, health, shape, shapeNote: note };
 }
@@ -164,7 +165,7 @@ export function explainCheck(check: TwoCandleResult, direction: CheckDirection):
       probable = `Probable reason (09:15): ${check.candle1.shapeNote}`;
       break;
     case 'Candle 2 below moderate':
-      verdict = `09:20 needs a score of 55 to be moderate. It is ${check.candle2.score === null ? 'n/a' : Math.round(check.candle2.score)}, ${short(check.candle2.score, 55)} points short.`;
+      verdict = `09:20 needs a score of 40 to be moderate. It is ${check.candle2.score === null ? 'n/a' : Math.round(check.candle2.score)}, ${short(check.candle2.score, 40)} points short.`;
       probable = `Probable reason (09:20): ${check.candle2.shapeNote}`;
       break;
     default:

@@ -860,7 +860,7 @@ export default function HistoricalMonitoringClient() {
               <div>
                 <p className="font-bold text-slate-900">Step 4: class</p>
                 <ul className="ml-4 list-disc space-y-0.5">
-                  <li>HEALTHY: 70 or more. MODERATE: 55 to under 70. UNHEALTHY: under 55.</li>
+                  <li>HEALTHY: 70 or more. MODERATE: 40 to under 70. UNHEALTHY: under 40. Candle 1 must be HEALTHY; candle 2 needs MODERATE or better.</li>
                 </ul>
               </div>
               <div className="rounded-lg border border-slate-200 bg-white p-3">
