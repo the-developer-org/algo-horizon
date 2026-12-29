@@ -6,7 +6,7 @@ import DateCalendar from './DateCalendar';
 import { useAppDispatch, useAppSelector } from '@/lib/store/hooks';
 import { fetchInstrumentsMapping } from '@/lib/store/instrumentsSlice';
 import { runFunnel } from './strategies/funnel';
-import { checkTwoCandles, type CheckDirection, type TwoCandleResult } from './strategies/twoCandleCheck';
+import { checkTwoCandles, explainCheck, type CheckDirection, type TwoCandleResult } from './strategies/twoCandleCheck';
 import type { PickInput } from './strategies/types';
 
 // What a strategy card needs. `gap` is the dip (bullish) or bounce (bearish), shown as gapWord.
@@ -583,8 +583,30 @@ export default function HistoricalMonitoringClient() {
     );
   };
 
+  // Collapsible reason under each checked stock: the two candle scores and why it passed or failed.
+  const checkDetailsFor = (key: string): ReactNode => {
+    const check = checkByKey.get(key);
+    if (!check || !checkDirection) return null;
+    return (
+      <details className="mb-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
+        <summary className="cursor-pointer font-bold text-slate-800">
+          {check.result === 'REJECTED' ? 'Why rejected' : 'Why passed'}
+        </summary>
+        <ul className="mt-2 space-y-1">
+          {explainCheck(check, checkDirection).map((line, i) => (
+            <li key={i}>{line}</li>
+          ))}
+        </ul>
+      </details>
+    );
+  };
+
   // Company cards grid, shared by the plain list and both algo groups.
-  const renderStockGrid = (entries: Array<[string, HistoricalStock]>, badgeFor?: (key: string) => ReactNode) => (
+  const renderStockGrid = (
+    entries: Array<[string, HistoricalStock]>,
+    badgeFor?: (key: string) => ReactNode,
+    detailsFor?: (key: string) => ReactNode,
+  ) => (
     <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
       {entries.map(([key, item]) => (
         <div key={key} className="min-w-0 rounded-xl border border-slate-200 bg-white p-3">
@@ -605,6 +627,7 @@ export default function HistoricalMonitoringClient() {
             )}
             {badgeFor?.(key)}
           </div>
+          {detailsFor?.(key)}
           <CandleStrip candles={item.fiveMinCandles} />
         </div>
       ))}
@@ -805,6 +828,57 @@ export default function HistoricalMonitoringClient() {
           <h2 id="historical-companies-title" className="mb-4 text-lg font-extrabold tracking-tight text-slate-900">
             {indexTitle(selectedIndex ?? '', selected)}
           </h2>
+          <details className="mb-4 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-700">
+            <summary className="cursor-pointer text-sm font-extrabold text-slate-900">How candle health scores are calculated</summary>
+            <div className="mt-3 space-y-3 leading-relaxed">
+              <p>Each candle uses only its open (O), high (H), low (L) and close (C). Candle 1 is 09:15, candle 2 is 09:20.</p>
+              <div>
+                <p className="font-bold text-slate-900">Step 1: measure the candle</p>
+                <ul className="ml-4 list-disc space-y-0.5">
+                  <li>Range = H − L. If the range is 0 or less, the candle is invalid.</li>
+                  <li>Body % = |C − O| ÷ Range × 100</li>
+                  <li>Close position % = (C − L) ÷ Range × 100</li>
+                  <li>Upper wick % = (H − max(O, C)) ÷ Range × 100</li>
+                  <li>Lower wick % = (min(O, C) − L) ÷ Range × 100</li>
+                </ul>
+              </div>
+              <div>
+                <p className="font-bold text-slate-900">Step 2: direction</p>
+                <ul className="ml-4 list-disc space-y-0.5">
+                  <li>GREEN: C is above O. RED: C is below O. DOJI: C equals O (rejected).</li>
+                </ul>
+              </div>
+              <div>
+                <p className="font-bold text-slate-900">Step 3: health score out of 100</p>
+                <ul className="ml-4 list-disc space-y-0.5">
+                  <li>Body strength (max 40) = 40 × Body % ÷ 100</li>
+                  <li>Close position (max 35): GREEN = 35 × Close position % ÷ 100. RED = 35 × (100 − Close position %) ÷ 100</li>
+                  <li>Opposing wick control (max 25): GREEN = 25 × (1 − Upper wick % ÷ 100). RED = 25 × (1 − Lower wick % ÷ 100)</li>
+                  <li>Health score = body strength + close position + wick control</li>
+                </ul>
+              </div>
+              <div>
+                <p className="font-bold text-slate-900">Step 4: class</p>
+                <ul className="ml-4 list-disc space-y-0.5">
+                  <li>HEALTHY: 70 or more. MODERATE: 55 to under 70. UNHEALTHY: under 55.</li>
+                </ul>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-white p-3">
+                <p className="font-bold text-slate-900">Worked example: Ashok Leyland 09:15 (RED)</p>
+                <p className="mt-1 tabular-nums">O 140.51 · H 140.90 · L 139.30 · C 139.49</p>
+                <ul className="ml-4 mt-1 list-disc space-y-0.5 tabular-nums">
+                  <li>Range = 140.90 − 139.30 = 1.60</li>
+                  <li>Body % = |139.49 − 140.51| ÷ 1.60 × 100 = 63.8%</li>
+                  <li>Close position % = (139.49 − 139.30) ÷ 1.60 × 100 = 11.9%</li>
+                  <li>Lower wick % = (139.49 − 139.30) ÷ 1.60 × 100 = 11.9%</li>
+                  <li>Body strength = 40 × 63.8 ÷ 100 = 25.5</li>
+                  <li>Close position (RED) = 35 × (100 − 11.9) ÷ 100 = 30.8</li>
+                  <li>Wick control (RED) = 25 × (1 − 11.9 ÷ 100) = 22.0</li>
+                  <li>Health score = 25.5 + 30.8 + 22.0 = 78.3, shown as 78 → HEALTHY</li>
+                </ul>
+              </div>
+            </div>
+          </details>
           <div className="mb-4 flex flex-wrap items-center gap-2" role="group" aria-label="Sort companies">
             <span className="mr-1 text-xs font-semibold text-slate-500">Sort by % change:</span>
             {COMPANY_SORTS.map((option) => (
@@ -859,7 +933,7 @@ export default function HistoricalMonitoringClient() {
                 {recommendedEntries.length === 0 ? (
                   <p className="text-sm font-medium text-slate-500">No stock passed the two-candle check.</p>
                 ) : (
-                  renderStockGrid(recommendedEntries, checkBadgeFor)
+                  renderStockGrid(recommendedEntries, checkBadgeFor, checkDetailsFor)
                 )}
               </div>
               <div>
@@ -867,7 +941,7 @@ export default function HistoricalMonitoringClient() {
                 {rejectedEntries.length === 0 ? (
                   <p className="text-sm font-medium text-slate-500">No rejected stocks.</p>
                 ) : (
-                  renderStockGrid(rejectedEntries, checkBadgeFor)
+                  renderStockGrid(rejectedEntries, checkBadgeFor, checkDetailsFor)
                 )}
               </div>
             </div>

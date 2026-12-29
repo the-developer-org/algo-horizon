@@ -12,7 +12,15 @@ export type CheckResult = 'GOLDEN' | 'SILVER' | 'REJECTED';
 type Colour = 'GREEN' | 'RED' | 'DOJI' | 'INVALID';
 type Health = 'HEALTHY' | 'MODERATE' | 'UNHEALTHY' | 'INVALID';
 
-export type CandleReport = { colour: Colour; score: number | null; health: Health };
+export type CandleReport = {
+  colour: Colour;
+  score: number | null;
+  health: Health;
+  // Candle shape name, such as "Hammer" or "Doji". Shape only; the score is separate.
+  shape: string;
+  // Probable reason for this shape, one line.
+  shapeNote: string;
+};
 
 export type TwoCandleResult = {
   result: CheckResult;
@@ -23,12 +31,42 @@ export type TwoCandleResult = {
   candle2: CandleReport;
 };
 
+const INVALID_REPORT: CandleReport = { colour: 'INVALID', score: null, health: 'INVALID', shape: 'n/a', shapeNote: 'Invalid candle' };
+
+// Shape from the body and wick percentages. Checked in this order.
+function shapeOf(colour: Colour, bodyPct: number, upperPct: number, lowerPct: number): { shape: string; note: string } {
+  if (bodyPct < 10) {
+    if (lowerPct >= 60 && upperPct <= 10) {
+      return { shape: 'Dragonfly doji', note: 'Price fell to the low and buyers pushed it back to the open: a rejection of lower prices, but no clear direction.' };
+    }
+    if (upperPct >= 60 && lowerPct <= 10) {
+      return { shape: 'Gravestone doji', note: 'Price rose to the high and sellers pushed it back to the open: a rejection of higher prices, but no clear direction.' };
+    }
+    return { shape: 'Doji', note: 'Open and close are almost equal: buyers and sellers are undecided.' };
+  }
+  if (bodyPct >= 90) {
+    return colour === 'RED'
+      ? { shape: 'Red marubozu', note: 'Sellers controlled the whole candle from open to close: strong conviction, with no wick rejection.' }
+      : { shape: 'Green marubozu', note: 'Buyers controlled the whole candle from open to close: strong conviction, with no wick rejection.' };
+  }
+  if (bodyPct <= 35) {
+    if (lowerPct >= 50 && upperPct <= 15) {
+      return { shape: 'Hammer', note: 'Price was pushed down and buyers recovered most of it: the low was rejected, but the close did not hold the high.' };
+    }
+    if (upperPct >= 50 && lowerPct <= 15) {
+      return { shape: 'Inverted hammer', note: 'Price was pushed up and sellers pushed most of it back: the high was rejected.' };
+    }
+    return { shape: 'Spinning top', note: 'Small body with wicks on both sides: neither side won the candle.' };
+  }
+  return { shape: 'Regular candle', note: 'A clear body with moderate wicks: the health score decides whether it is strong enough.' };
+}
+
 // Health of one candle from its OHLC alone. Range of zero or below is invalid and is never divided by.
 export function scoreCandle(c: Candle): CandleReport {
   const values = [c.open, c.high, c.low, c.close];
-  if (values.some((v) => !Number.isFinite(v))) return { colour: 'INVALID', score: null, health: 'INVALID' };
+  if (values.some((v) => !Number.isFinite(v))) return INVALID_REPORT;
   const range = c.high - c.low;
-  if (!(range > 0)) return { colour: 'INVALID', score: null, health: 'INVALID' };
+  if (!(range > 0)) return INVALID_REPORT;
 
   const colour: Colour = c.close > c.open ? 'GREEN' : c.close < c.open ? 'RED' : 'DOJI';
   const body = Math.abs(c.close - c.open);
@@ -46,7 +84,8 @@ export function scoreCandle(c: Candle): CandleReport {
   const score = bodyScore + closeScore + wickScore;
 
   const health: Health = score >= 70 ? 'HEALTHY' : score >= 55 ? 'MODERATE' : 'UNHEALTHY';
-  return { colour, score, health };
+  const { shape, note } = shapeOf(colour, bodyPct, upperPct, lowerPct);
+  return { colour, score, health, shape, shapeNote: note };
 }
 
 // Checks the two candles against one direction. Missing candles are rejected.
@@ -57,8 +96,7 @@ export function checkTwoCandles(
 ): TwoCandleResult {
   const word = direction === 'bullish' ? 'BULLISH' : 'BEARISH';
   const wanted: Colour = direction === 'bullish' ? 'GREEN' : 'RED';
-  const empty: CandleReport = { colour: 'INVALID', score: null, health: 'INVALID' };
-  const reject = (reason: string, r1 = empty, r2 = empty): TwoCandleResult => ({
+  const reject = (reason: string, r1 = INVALID_REPORT, r2 = INVALID_REPORT): TwoCandleResult => ({
     result: 'REJECTED',
     label: 'REJECTED',
     reason,
@@ -82,4 +120,57 @@ export function checkTwoCandles(
     return { result: 'SILVER', label: `SILVER ${word}`, reason: 'Candle 2 moderate', candle1: r1, candle2: r2 };
   }
   return reject('Candle 2 below moderate', r1, r2);
+}
+
+// Plain-language lines for why a stock passed or failed: each candle's shape and score, the reason,
+// the points still needed where that applies, and the probable cause behind a rejection.
+export function explainCheck(check: TwoCandleResult, direction: CheckDirection): string[] {
+  const colourWord = direction === 'bullish' ? 'GREEN' : 'RED';
+  const candleLine = (name: string, r: CandleReport) =>
+    r.score === null
+      ? `${name}: missing or invalid candle`
+      : `${name}: ${r.colour} ${r.shape}, score ${Math.round(r.score)} (${r.health})`;
+  const short = (score: number | null, target: number) =>
+    score === null ? target : Math.max(0, Math.ceil(target - score));
+  const lines = [candleLine('09:15', check.candle1), candleLine('09:20', check.candle2)];
+
+  let verdict: string;
+  let probable: string | null = null;
+  switch (check.reason) {
+    case 'Missing 09:15 or 09:20 candle':
+      verdict = 'Cannot check: a 09:15 or 09:20 candle is missing.';
+      probable = 'Probable reason: no trades in that minute, or a gap in the data feed.';
+      break;
+    case 'Invalid candle':
+      verdict = 'Cannot check: a candle has zero range or missing values.';
+      probable = 'Probable reason: the candle has no price movement (high equals low) or the feed sent bad values.';
+      break;
+    case 'Doji candle': {
+      const doji = check.candle1.colour === 'DOJI' ? check.candle1 : check.candle2;
+      verdict = `Doji: ${doji === check.candle1 ? '09:15' : '09:20'} open equals close, so it has no direction.`;
+      probable = `Probable reason: ${doji.shapeNote}`;
+      break;
+    }
+    case 'Mixed colours':
+      verdict = `Mixed colours: 09:15 is ${check.candle1.colour}, 09:20 is ${check.candle2.colour}. Both must be ${colourWord}.`;
+      probable = 'Probable reason: the second candle reversed the first, likely profit-taking or a failed opening push.';
+      break;
+    case `Not ${direction} candles`:
+      verdict = `Both candles must be ${colourWord} for ${direction} momentum.`;
+      probable = `Probable reason: the opening candles were the opposite colour, so ${direction === 'bullish' ? 'sellers' : 'buyers'} had control.`;
+      break;
+    case 'Candle 1 not healthy':
+      verdict = `09:15 needs a score of 70 to be healthy. It is ${check.candle1.score === null ? 'n/a' : Math.round(check.candle1.score)}, ${short(check.candle1.score, 70)} points short.`;
+      probable = `Probable reason (09:15): ${check.candle1.shapeNote}`;
+      break;
+    case 'Candle 2 below moderate':
+      verdict = `09:20 needs a score of 55 to be moderate. It is ${check.candle2.score === null ? 'n/a' : Math.round(check.candle2.score)}, ${short(check.candle2.score, 55)} points short.`;
+      probable = `Probable reason (09:20): ${check.candle2.shapeNote}`;
+      break;
+    default:
+      verdict = check.result === 'GOLDEN'
+        ? 'Passes: both candles are healthy.'
+        : `Passes: 09:15 is healthy. 09:20 is moderate, ${short(check.candle2.score, 70)} points short of healthy.`;
+  }
+  return probable ? [...lines, verdict, probable] : [...lines, verdict];
 }
