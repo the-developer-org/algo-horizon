@@ -89,6 +89,14 @@ interface RankTimelineResponse {
   series: RankTimelineSeries[];
 }
 
+// HH:MM in IST for a timeline timestamp, used to pick the 09:15 (open), 09:20 and 09:25 snapshots.
+const IST_HHMM_FMT = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false });
+function istHHMM(iso: string | null): string | null {
+  if (!iso) return null;
+  const ms = Date.parse(iso);
+  return Number.isNaN(ms) ? null : IST_HHMM_FMT.format(new Date(ms));
+}
+
 type SectorRankTone = 'green' | 'amber' | 'red';
 const SECTOR_RANK_STYLE: Record<SectorRankTone, string> = {
   green: 'bg-emerald-600 text-white',
@@ -101,6 +109,25 @@ function sectorRankTone(position: number): SectorRankTone {
   if (position <= 3) return 'green';
   if (position <= 5) return 'amber';
   return 'red';
+}
+
+// Text colour graded by rank: 1-3 green, 4-5 amber, the rest red (same bands as the position badge).
+const RANK_TEXT: Record<SectorRankTone, string> = {
+  green: 'text-emerald-700',
+  amber: 'text-amber-600',
+  red: 'text-rose-700',
+};
+function rankGradeClass(rank: number) {
+  return RANK_TEXT[sectorRankTone(rank)];
+}
+
+// Text colour graded by % strength: deeper green/red as the move grows, slate at flat.
+function pctGradeClass(value: number) {
+  if (value >= 1) return 'text-emerald-800';
+  if (value > 0) return 'text-emerald-600';
+  if (value === 0) return 'text-slate-700';
+  if (value > -1) return 'text-rose-600';
+  return 'text-rose-800';
 }
 
 function normalizeKey(key: string) {
@@ -1576,7 +1603,17 @@ export default function LiveMarketPage() {
         const series = allSeries.find((s) => s.symbol === sectorName || (mapped?.key && s.symbol === mapped.key)) ??
           allSeries.find((s) => compactIndexName(s.symbol) === compactIndexName(sectorName) || (mapped?.key && compactIndexName(s.symbol) === compactIndexName(mapped.key)));
         const cells = series ? cellsFor(series) : [];
-        return { sectorName, chgValue, mapped, cells, position: i + 1, tone: sectorRankTone(i + 1) };
+        // Snapshot of the same per-minute data at 09:15 (open), 09:20 and 09:25. Null when that minute is missing.
+        const snapshotAt = (hhmm: string): { rank: number; percentage: number } | null => {
+          const point = series?.points.find((p) => istHHMM(p.time) === hhmm);
+          return point ? { rank: point.rank, percentage: point.percentage } : null;
+        };
+        const snapshots = {
+          open: snapshotAt('09:15'),
+          at920: snapshotAt('09:20'),
+          at925: snapshotAt('09:25'),
+        };
+        return { sectorName, chgValue, mapped, cells, snapshots, position: i + 1, tone: sectorRankTone(i + 1) };
       });
   }, [sectorialChanges, rankTimeline, sectorRankingsFresh]);
   const [todayChartOpen, setTodayChartOpen] = useState(false);
@@ -1713,7 +1750,7 @@ export default function LiveMarketPage() {
               </p>
             ) : (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-2">
-                {rankedSectorCards.map(({ sectorName, chgValue, mapped, cells, position, tone }) => {
+                {rankedSectorCards.map(({ sectorName, chgValue, mapped, cells, snapshots, position, tone }) => {
                   const adding = busyKey === mapped?.key;
                   const live = mapped ? algoQuoteFor(mapped) : undefined;
                   return (
@@ -1723,7 +1760,7 @@ export default function LiveMarketPage() {
                       disabled={busyKey !== null}
                       onClick={() => addSectorIndex(sectorName)}
                       title={mapped ? (isIndexLive(mapped) ? `View ${mapped.name} stocks` : `Add ${mapped.name}`) : `No mapping for ${sectorName}. Add it manually.`}
-                      className={`relative flex min-h-28 flex-col justify-between gap-2.5 rounded-xl border-2 ${live?.algoPct === undefined ? 'border-slate-300 bg-slate-100' : live.algoPct > 0 ? 'border-emerald-300 bg-emerald-100' : 'border-rose-300 bg-rose-100'} px-4 py-3.5 text-left transition hover:-translate-y-0.5 hover:shadow-md disabled:opacity-60`}
+                      className={`relative flex flex-col justify-start gap-1.5 rounded-xl border-2 ${live?.algoPct === undefined ? 'border-slate-300 bg-slate-100' : live.algoPct > 0 ? 'border-emerald-300 bg-emerald-100' : 'border-rose-300 bg-rose-100'} px-4 py-3.5 text-left transition hover:-translate-y-0.5 hover:shadow-md disabled:opacity-60`}
                     >
                       <span
                         title={`Live rank ${position}`}
@@ -1732,8 +1769,11 @@ export default function LiveMarketPage() {
                         {position}
                       </span>
                       <div className="flex w-full items-center justify-between gap-3">
-                        <span className="min-w-0 truncate text-base font-bold text-black">
-                          {adding ? 'Adding…' : sectorName}
+                        <span className="flex min-w-0 items-baseline gap-2">
+                          <span className="min-w-0 truncate text-base font-bold text-black">
+                            {adding ? 'Adding…' : sectorName}
+                          </span>
+                          <span className="shrink-0 text-xs font-extrabold tabular-nums text-slate-700">#{position}</span>
                         </span>
                         <span className="flex shrink-0 items-baseline gap-2">
                           <span
@@ -1743,6 +1783,21 @@ export default function LiveMarketPage() {
                             {formatSignedPct(live?.algoPct)}
                           </span>
                         </span>
+                      </div>
+                      <div className="flex w-fit gap-4">
+                        {([
+                          ['Open', snapshots.open],
+                          ['9:20', snapshots.at920],
+                          ['9:25', snapshots.at925],
+                        ] as const).map(([label, snap]) => (
+                          <div key={label} className="text-left">
+                            <div className="text-[11px] font-bold text-slate-600">{label}</div>
+                            <div className={`text-base font-extrabold tabular-nums ${snap ? pctGradeClass(snap.percentage) : 'text-slate-500'}`}>
+                              {snap ? `${snap.percentage > 0 ? '+' : ''}${snap.percentage.toFixed(2)}%` : '-'}
+                            </div>
+                            <div className={`text-base font-extrabold tabular-nums ${snap ? rankGradeClass(snap.rank) : 'text-slate-500'}`}>{snap ? `#${snap.rank}` : '-'}</div>
+                          </div>
+                        ))}
                       </div>
                       {live && (
                         <div className="flex w-full flex-wrap gap-x-4 gap-y-0.5 text-[11px] font-semibold tabular-nums text-slate-700">

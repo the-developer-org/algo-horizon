@@ -55,20 +55,8 @@ function pctTone(value: number | null | undefined) {
   return value > 0 ? 'text-emerald-700' : value < 0 ? 'text-rose-700' : 'text-slate-700';
 }
 
-// Change from Open to 9:20 in percentage points (9:20 % minus Open %). Null if either is missing.
-function indexDrive(index: HistoricalIndex) {
-  const open = index.change?.openPct;
-  const at920 = index.change?.pct920;
-  return typeof open === 'number' && typeof at920 === 'number' ? at920 - open : null;
-}
-
-function signedPts(value: number | null) {
-  if (value === null || !Number.isFinite(value)) return '—';
-  return `${value > 0 ? '+' : ''}${value.toFixed(2)} pts`;
-}
-
 function cardTone(change: IndexChange | null) {
-  const value = change?.pct930;
+  const value = change?.pct925;
   if (value === null || value === undefined) return 'border-slate-300 bg-slate-100';
   return value > 0 ? 'border-emerald-300 bg-emerald-100' : 'border-rose-300 bg-rose-100';
 }
@@ -84,6 +72,49 @@ function gapBadgeTone(openPct: number) {
     : openPct < 0
       ? 'border-rose-300 bg-rose-50 text-rose-700'
       : 'border-slate-300 bg-slate-50 text-slate-600';
+}
+
+// Algo picks at 9:25 (Sector selection handoff). Values are % change vs yesterday's close; rank 1 = highest of 16.
+// Golden: still rising at 9:25. Silver: a slight dip (0.10 or less) from 9:20, a possible retest.
+// minLevel: at least one of the 9:20 or 9:25 values must be at this or higher for the band (Open and 9:30 are not checked; Open must be above 0).
+const PICK_CONFIG = {
+  minRise: 0.05,
+  totalRanked: 16,
+  exclude: ['Nifty 50'],
+  minLevel: { golden: 0.30, silver: 0.25 },
+};
+
+type PickInput = { key: string; name: string; open: number; c920: number; c925: number; rankOpen: number; rank925: number };
+type Pick = PickInput & { tier: 'golden' | 'silver'; dip: number; score: number };
+
+function selectSectors(rows: PickInput[], cfg = PICK_CONFIG) {
+  const bp = (x: number) => Math.round(x * 100); // whole hundredths, avoids float errors
+  const q = rows.filter((r) => {
+    if (cfg.exclude.includes(r.name)) return false;
+    // Dip from 9:20 to 9:25 must be less than half of the rise from Open to 9:20 (a rising 9:25 has no dip, so it passes).
+    const dipOk = 2 * (bp(r.c920) - bp(r.c925)) < bp(r.c920) - bp(r.open);
+    if (!(bp(r.open) > 0 && bp(r.c920) > bp(r.open) && dipOk && bp(r.c925) - bp(r.open) >= bp(cfg.minRise))) return false;
+    // Band minimum at 9:20 or 9:25 (at least one must pass; Open is not checked): Golden is still rising at 9:25 (9:25 > 9:20); Silver is the dip case.
+    const tier: Pick['tier'] = bp(r.c925) > bp(r.c920) ? 'golden' : 'silver';
+    const floor = bp(cfg.minLevel[tier]);
+    return bp(r.c920) >= floor || bp(r.c925) >= floor;
+  });
+  const maxLevel = Math.max(...q.map((r) => bp(r.c925)));
+  const maxRise = Math.max(...q.map((r) => bp(r.c925) - bp(r.open)));
+  const n = cfg.totalRanked;
+  const scored: Pick[] = q.map((r) => ({
+    ...r,
+    tier: (bp(r.c925) > bp(r.c920) ? 'golden' : 'silver') as Pick['tier'],
+    dip: Math.max(bp(r.c920) - bp(r.c925), 0) / 100,
+    score: (bp(r.c925) / maxLevel
+      + (bp(r.c925) - bp(r.open)) / maxRise
+      + (n - r.rank925) / (n - 1)
+      + (r.rankOpen - r.rank925) / (n - 1)) / 4,
+  })).sort((a, b) => b.score - a.score || b.c925 - a.c925 || a.name.localeCompare(b.name));
+  return {
+    golden: scored.filter((s) => s.tier === 'golden'),
+    silver: scored.filter((s) => s.tier === 'silver'),
+  };
 }
 
 type IndexSort = 'avg' | 'open' | '920' | '925' | '930';
@@ -252,7 +283,6 @@ export default function HistoricalMonitoringClient() {
       ['Open', 'openPct'],
       ['9:20', 'pct920'],
       ['9:25', 'pct925'],
-      ['9:30', 'pct930'],
     ] as const;
     return metrics.map(([label, field]) => {
       const values = alphabeticalIndexEntries
@@ -309,43 +339,118 @@ export default function HistoricalMonitoringClient() {
   // Position of each index in the current card order (1 = first card).
   const indexRank = useMemo(() => new Map(indexEntries.map(([key], i) => [key, i + 1])), [indexEntries]);
 
-  // Algo split of the index cards: positive Open % = recommended; negative, flat or missing = not recommended.
-  // Each group keeps the current index sort order.
+  // Algo picks at 9:25, from selectSectors. Ranks use all indexes (Nifty 50 included); only the picking excludes it.
+  const picks = useMemo(() => {
+    const rows: PickInput[] = [];
+    for (const [key, index] of alphabeticalIndexEntries) {
+      const change = index.change;
+      const rankOpen = checkpointRanks.openPct.get(key);
+      const rank925 = checkpointRanks.pct925.get(key);
+      if (
+        !change ||
+        typeof change.openPct !== 'number' ||
+        typeof change.pct920 !== 'number' ||
+        typeof change.pct925 !== 'number' ||
+        rankOpen === undefined ||
+        rank925 === undefined
+      ) continue;
+      rows.push({
+        key,
+        name: indexTitle(key, index),
+        open: change.openPct,
+        c920: change.pct920,
+        c925: change.pct925,
+        rankOpen,
+        rank925,
+      });
+    }
+    return selectSectors(rows);
+  }, [alphabeticalIndexEntries, checkpointRanks]);
+
+  const pickedKeys = useMemo(() => new Set([...picks.golden, ...picks.silver].map((pick) => pick.key)), [picks]);
+  const waitingFor925 = !alphabeticalIndexEntries.some(([, index]) => typeof index.change?.pct925 === 'number');
+
+  // Algo on: the single picks section above, and every other index under Not recommended.
+  // Algo off: all indexes in the current card order.
   const indexGroups = useMemo((): Array<{ title: string | null; items: Array<[string, HistoricalIndex]> }> => {
     if (!indexAlgo) return [{ title: null, items: indexEntries }];
-    // Recommended only if Open and 9:20 are both positive and 9:20 is higher than Open (no dip).
-    // Any negative value, a dip from Open to 9:20, or a missing value puts the index under Not recommended.
-    const isRecommended = ([, index]: [string, HistoricalIndex]) => {
-      const open = index.change?.openPct;
-      const at920 = index.change?.pct920;
-      return typeof open === 'number' && typeof at920 === 'number' && open > 0 && at920 > 0 && at920 > open;
-    };
-    const recommended = indexEntries.filter(isRecommended);
-    // Rank gain = rank at Open minus rank at 9:20 (positive = climbed). Null if either rank is missing.
-    const rankGain = (key: string) => {
-      const atOpen = checkpointRanks.openPct.get(key);
-      const at920 = checkpointRanks.pct920.get(key);
-      return atOpen !== undefined && at920 !== undefined ? atOpen - at920 : null;
-    };
-    // Highest first; missing values last.
-    const compare = (a: number | null, b: number | null) => {
-      if (a === null && b === null) return 0;
-      if (a === null) return 1;
-      if (b === null) return -1;
-      return b - a;
-    };
-    const byRank = [...recommended].sort(
-      ([aKey, a], [bKey, b]) => compare(rankGain(aKey), rankGain(bKey)) || compare(indexDrive(a), indexDrive(b)),
+    return [{ title: 'Not recommended', items: indexEntries.filter(([key]) => !pickedKeys.has(key)) }];
+  }, [indexEntries, indexAlgo, pickedKeys]);
+
+  const renderPick = (pick: Pick) => {
+    const index = day?.indexes[pick.key];
+    const golden = pick.tier === 'golden';
+    const active = pick.key === selectedIndex;
+    return (
+      <button
+        key={pick.key}
+        type="button"
+        onClick={() => setSelectedIndex(pick.key)}
+        aria-pressed={active}
+        className={`flex flex-col gap-2 rounded-xl border-2 ${golden ? 'border-amber-400 bg-amber-50' : 'border-slate-400 bg-slate-100'} px-4 py-3 text-left transition hover:-translate-y-0.5 hover:shadow-md ${active ? 'ring-2 ring-slate-800' : ''}`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="truncate text-base font-bold text-black">{pick.name}</span>
+          <span
+            className={`shrink-0 rounded-full border px-2 py-0.5 text-xs font-extrabold ${golden ? 'border-amber-500 bg-amber-100 text-amber-800' : 'border-slate-500 bg-white text-slate-700'}`}
+          >
+            {golden ? 'Golden' : 'Silver'}
+          </span>
+        </div>
+        <div className="flex items-baseline justify-between text-xs font-semibold text-slate-700">
+          <span>Score <span className="font-extrabold tabular-nums text-black">{pick.score.toFixed(2)}</span></span>
+          {!golden && <span>dip <span className="font-extrabold tabular-nums text-black">{pick.dip.toFixed(2)}</span></span>}
+        </div>
+        <div className="grid grid-cols-3 gap-2 text-center">
+          {([
+            ['Open', 'openPct'],
+            ['9:20', 'pct920'],
+            ['9:25', 'pct925'],
+          ] as const).map(([label, field]) => {
+            const value = index?.change?.[field];
+            const rank = checkpointRanks[field].get(pick.key);
+            return (
+              <div key={label}>
+                <div className="text-[11px] font-bold text-slate-600">{label}</div>
+                <div className={`text-sm font-extrabold tabular-nums ${pctTone(value)}`}>{pctLabel(value)}</div>
+                <div className="text-[11px] font-bold tabular-nums text-slate-700">{rank ? `#${rank}` : '—'}</div>
+              </div>
+            );
+          })}
+        </div>
+      </button>
     );
-    const byChange = [...recommended].sort(
-      ([aKey, a], [bKey, b]) => compare(indexDrive(a), indexDrive(b)) || compare(rankGain(aKey), rankGain(bKey)),
-    );
-    return [
-      { title: 'Algo recommendations · by rank gain (Open → 9:20)', items: byRank },
-      { title: 'Algo recommendations · by change % (Open → 9:20)', items: byChange },
-      { title: 'Not recommended', items: indexEntries.filter((entry) => !isRecommended(entry)) },
-    ];
-  }, [indexEntries, indexAlgo, checkpointRanks]);
+  };
+
+  const algoPicksSection = indexAlgo ? (
+    <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" aria-label="Algo picks">
+      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+        <h3 className="text-sm font-extrabold text-slate-900">Algo picks · 9:25</h3>
+        <span className="text-xs font-semibold text-slate-500">Golden first, then Silver</span>
+      </div>
+      {waitingFor925 ? (
+        <p className="text-sm font-medium text-slate-500">Waiting for 9:25</p>
+      ) : picks.golden.length === 0 && picks.silver.length === 0 ? (
+        <p className="text-sm font-bold text-slate-700">No trade</p>
+      ) : (
+        <div className="grid gap-4">
+          {([
+            ['Golden', picks.golden],
+            ['Silver', picks.silver],
+          ] as const).map(([band, list]) => (
+            <div key={band}>
+              <h4 className="mb-2 text-xs font-extrabold text-slate-700">{band} · {list.length}</h4>
+              {list.length === 0 ? (
+                <p className="text-sm font-medium text-slate-500">No {band} sector</p>
+              ) : (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">{list.map(renderPick)}</div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  ) : null;
 
   const selected = selectedIndex && day ? day.indexes[selectedIndex] ?? null : null;
 
@@ -430,7 +535,7 @@ export default function HistoricalMonitoringClient() {
       )}
 
       {day && (
-        <section className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-4" aria-label="Day average index change">
+        <section className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-3" aria-label="Day average index change">
           {dayAverages.map((average) => (
             <div key={average.label} className="rounded-xl border border-slate-200 bg-white/75 p-3 shadow-sm">
               <div className="text-xs font-bold text-slate-600">Avg {average.label}</div>
@@ -449,7 +554,7 @@ export default function HistoricalMonitoringClient() {
             Sector performance
           </h2>
           <p className="text-xs font-medium text-slate-500">
-            {tradeDate ? `Index change at open, 9:20, 9:25 and 9:30 · ${tradeDate}` : 'Pick a day'}
+            {tradeDate ? `Index change at open, 9:20 and 9:25 · ${tradeDate}` : 'Pick a day'}
           </p>
           <div className="mt-3 flex flex-wrap items-center gap-2" role="group" aria-label="Sort indexes">
             <span className="mr-1 text-xs font-semibold text-slate-500">Sort indexes:</span>
@@ -492,6 +597,7 @@ export default function HistoricalMonitoringClient() {
           </p>
         ) : (
           <div className="grid grid-cols-1 gap-6">
+            {algoPicksSection}
             {indexGroups.map((group) => (
               <div key={group.title ?? 'all'}>
                 {group.title && (
@@ -500,7 +606,7 @@ export default function HistoricalMonitoringClient() {
                   </h3>
                 )}
                 {group.items.length === 0 ? (
-                  <p className="text-sm font-medium text-slate-500">No indexes opened with a positive gap.</p>
+                  <p className="text-sm font-medium text-slate-500">No indexes in this group.</p>
                 ) : (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
             {group.items.map(([key, index]) => {
@@ -530,12 +636,11 @@ export default function HistoricalMonitoringClient() {
                       </span>
                     )}
                   </div>
-                  <div className="grid grid-cols-4 gap-2 text-center">
+                  <div className="grid grid-cols-3 gap-2 text-center">
                     {([
                       ['Open', 'openPct'],
                       ['9:20', 'pct920'],
                       ['9:25', 'pct925'],
-                      ['9:30', 'pct930'],
                     ] as const).map(([label, field]) => {
                       const value = index.change?.[field];
                       const rank = checkpointRanks[field].get(key);
@@ -550,11 +655,6 @@ export default function HistoricalMonitoringClient() {
                       );
                     })}
                   </div>
-                  {indexAlgo && (
-                    <div className="text-[11px] font-semibold tabular-nums text-slate-700">
-                      Open→9:20 {signedPts(indexDrive(index))} · rank {checkpointRanks.openPct.get(key) ?? '—'}→{checkpointRanks.pct920.get(key) ?? '—'}
-                    </div>
-                  )}
                 </button>
               );
             })}
