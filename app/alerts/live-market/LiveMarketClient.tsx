@@ -1723,7 +1723,7 @@ export default function LiveMarketPage() {
                       disabled={busyKey !== null}
                       onClick={() => addSectorIndex(sectorName)}
                       title={mapped ? (isIndexLive(mapped) ? `View ${mapped.name} stocks` : `Add ${mapped.name}`) : `No mapping for ${sectorName}. Add it manually.`}
-                      className={`relative flex min-h-28 flex-col justify-between gap-2.5 rounded-xl border-2 ${chgValue > 0 ? 'border-emerald-300 bg-emerald-100' : 'border-rose-300 bg-rose-100'} px-4 py-3.5 text-left transition hover:-translate-y-0.5 hover:shadow-md disabled:opacity-60`}
+                      className={`relative flex min-h-28 flex-col justify-between gap-2.5 rounded-xl border-2 ${live?.algoPct === undefined ? 'border-slate-300 bg-slate-100' : live.algoPct > 0 ? 'border-emerald-300 bg-emerald-100' : 'border-rose-300 bg-rose-100'} px-4 py-3.5 text-left transition hover:-translate-y-0.5 hover:shadow-md disabled:opacity-60`}
                     >
                       <span
                         title={`Live rank ${position}`}
@@ -1736,17 +1736,12 @@ export default function LiveMarketPage() {
                           {adding ? 'Adding…' : sectorName}
                         </span>
                         <span className="flex shrink-0 items-baseline gap-2">
-                          <span className="text-lg font-extrabold tabular-nums text-black">
-                            {chgValue > 0 ? '+' : ''}{chgValue.toFixed(2)}%
+                          <span
+                            title="Algo % = (live index value − previous close) / previous close × 100"
+                            className={`text-lg font-extrabold tabular-nums ${live?.algoPct === undefined ? 'text-slate-500' : live.algoPct >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}
+                          >
+                            {formatSignedPct(live?.algoPct)}
                           </span>
-                          {live && (
-                            <span
-                              title="Algo % = (live index value − previous close) / previous close × 100"
-                              className={`text-sm font-extrabold tabular-nums ${live.algoPct === undefined ? 'text-slate-500' : live.algoPct >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}
-                            >
-                              algo {formatSignedPct(live.algoPct)}
-                            </span>
-                          )}
                         </span>
                       </div>
                       {live && (

@@ -55,6 +55,18 @@ function pctTone(value: number | null | undefined) {
   return value > 0 ? 'text-emerald-700' : value < 0 ? 'text-rose-700' : 'text-slate-700';
 }
 
+// Change from Open to 9:20 in percentage points (9:20 % minus Open %). Null if either is missing.
+function indexDrive(index: HistoricalIndex) {
+  const open = index.change?.openPct;
+  const at920 = index.change?.pct920;
+  return typeof open === 'number' && typeof at920 === 'number' ? at920 - open : null;
+}
+
+function signedPts(value: number | null) {
+  if (value === null || !Number.isFinite(value)) return '—';
+  return `${value > 0 ? '+' : ''}${value.toFixed(2)} pts`;
+}
+
 function cardTone(change: IndexChange | null) {
   const value = change?.pct930;
   if (value === null || value === undefined) return 'border-slate-300 bg-slate-100';
@@ -72,6 +84,39 @@ function gapBadgeTone(openPct: number) {
     : openPct < 0
       ? 'border-rose-300 bg-rose-50 text-rose-700'
       : 'border-slate-300 bg-slate-50 text-slate-600';
+}
+
+type IndexSort = 'avg' | 'open' | '920' | '925' | '930';
+
+// Index sort options. Indexes only store Open, 9:20, 9:25 and 9:30, so there is no 9:35 here.
+const INDEX_SORTS: Array<{ id: IndexSort; label: string; field?: keyof IndexChange }> = [
+  { id: 'avg', label: 'Closest to avg Open' },
+  { id: 'open', label: 'Open', field: 'openPct' },
+  { id: '920', label: '9:20', field: 'pct920' },
+  { id: '925', label: '9:25', field: 'pct925' },
+  { id: '930', label: '9:30', field: 'pct930' },
+];
+
+type CompanySort = 'name' | 'open' | '920' | '925' | '930' | '935';
+
+const COMPANY_SORTS: Array<{ id: CompanySort; label: string; time?: string }> = [
+  { id: 'name', label: 'Name' },
+  { id: 'open', label: 'Open' },
+  { id: '920', label: '9:20', time: '09:20' },
+  { id: '925', label: '9:25', time: '09:25' },
+  { id: '930', label: '9:30', time: '09:30' },
+  { id: '935', label: '9:35', time: '09:35' },
+];
+
+// A company's % change from previous close at one checkpoint.
+// Open uses the stored gap at open; the other times use the close of that time's 5-minute candle.
+function stockChangeAt(stock: HistoricalStock, sort: CompanySort): number | null {
+  if (sort === 'name') return null;
+  if (sort === 'open') return stock.gapUpPct ?? null;
+  const time = COMPANY_SORTS.find((option) => option.id === sort)?.time;
+  if (!time || !stock.prevClose || !(stock.prevClose > 0)) return null;
+  const candle = stock.fiveMinCandles.find((item) => item.timestamp.slice(11, 16) === time);
+  return candle ? ((candle.close - stock.prevClose) / stock.prevClose) * 100 : null;
 }
 
 // The stored key is "NSE_INDEX|Nifty 50"; fall back to it when indexName is missing.
@@ -108,6 +153,9 @@ export default function HistoricalMonitoringClient() {
   const [dayError, setDayError] = useState<string | null>(null);
   const [selectedIndex, setSelectedIndex] = useState<string | null>(null);
   const [calendarOpen, setCalendarOpen] = useState(false);
+  const [companySort, setCompanySort] = useState<CompanySort>('name');
+  const [indexSort, setIndexSort] = useState<IndexSort>('avg');
+  const [indexAlgo, setIndexAlgo] = useState(false);
 
   // Load the company name -> instrument key mapping into Redux (cached after the first load).
   useEffect(() => {
@@ -186,23 +234,165 @@ export default function HistoricalMonitoringClient() {
     };
   }, [tradeDate]);
 
-  // Index cards, alphabetical for now.
-  const indexEntries = useMemo(() => {
+  // Index cards in alphabetical order; the averages and the sort below are built from this.
+  const alphabeticalIndexEntries = useMemo(() => {
     if (!day) return [] as Array<[string, HistoricalIndex]>;
-    return Object.entries(day.indexes).sort(([aKey, a], [bKey, b]) =>
+    // Nifty Media is excluded from this page entirely (all index lists, averages and ranks derive from here).
+    const excluded = /nifty[\s_]*media/i;
+    return Object.entries(day.indexes)
+      .filter(([key, index]) => !excluded.test(key) && !excluded.test(indexTitle(key, index)))
+      .sort(([aKey, a], [bKey, b]) =>
       indexTitle(aKey, a).localeCompare(indexTitle(bKey, b)),
     );
   }, [day]);
 
+  // Day-level averages across all indexes at each checkpoint: signed mean, and mean of absolute moves.
+  const dayAverages = useMemo(() => {
+    const metrics = [
+      ['Open', 'openPct'],
+      ['9:20', 'pct920'],
+      ['9:25', 'pct925'],
+      ['9:30', 'pct930'],
+    ] as const;
+    return metrics.map(([label, field]) => {
+      const values = alphabeticalIndexEntries
+        .map(([, index]) => index.change?.[field])
+        .filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
+      const count = values.length;
+      return {
+        label,
+        count,
+        signed: count ? values.reduce((sum, value) => sum + value, 0) / count : null,
+        absolute: count ? values.reduce((sum, value) => sum + Math.abs(value), 0) / count : null,
+      };
+    });
+  }, [alphabeticalIndexEntries]);
+
+  // Rank of each index at each checkpoint across the whole day (1 = highest %), independent of the card sort.
+  const checkpointRanks = useMemo(() => {
+    const fields = ['openPct', 'pct920', 'pct925', 'pct930'] as const;
+    const result = {} as Record<(typeof fields)[number], Map<string, number>>;
+    for (const field of fields) {
+      const ranked = alphabeticalIndexEntries
+        .filter(([, index]) => typeof index.change?.[field] === 'number')
+        .sort(([, a], [, b]) => (b.change?.[field] ?? 0) - (a.change?.[field] ?? 0));
+      result[field] = new Map(ranked.map(([key], i) => [key, i + 1]));
+    }
+    return result;
+  }, [alphabeticalIndexEntries]);
+
+  // Index cards: "avg" sorts by how close each index's Open % is to the average Open % (ignoring direction);
+  // the checkpoint sorts put the highest % first. Missing values go last; ties keep alphabetical order.
+  const indexEntries = useMemo(() => {
+    if (indexSort === 'avg') {
+      const avgOpen = dayAverages[0]?.signed;
+      if (avgOpen === null || avgOpen === undefined) return alphabeticalIndexEntries;
+      const distance = ([, index]: [string, HistoricalIndex]) => {
+        const open = index.change?.openPct;
+        return typeof open === 'number' && Number.isFinite(open) ? Math.abs(open - avgOpen) : Infinity;
+      };
+      return [...alphabeticalIndexEntries].sort((a, b) => distance(a) - distance(b));
+    }
+    const field = INDEX_SORTS.find((option) => option.id === indexSort)?.field;
+    if (!field) return alphabeticalIndexEntries;
+    const valueOf = ([, index]: [string, HistoricalIndex]) => index.change?.[field] ?? null;
+    return [...alphabeticalIndexEntries].sort((a, b) => {
+      const av = valueOf(a);
+      const bv = valueOf(b);
+      if (av === null && bv === null) return 0;
+      if (av === null) return 1;
+      if (bv === null) return -1;
+      return bv - av;
+    });
+  }, [alphabeticalIndexEntries, dayAverages, indexSort]);
+
+  // Position of each index in the current card order (1 = first card).
+  const indexRank = useMemo(() => new Map(indexEntries.map(([key], i) => [key, i + 1])), [indexEntries]);
+
+  // Algo split of the index cards: positive Open % = recommended; negative, flat or missing = not recommended.
+  // Each group keeps the current index sort order.
+  const indexGroups = useMemo((): Array<{ title: string | null; items: Array<[string, HistoricalIndex]> }> => {
+    if (!indexAlgo) return [{ title: null, items: indexEntries }];
+    // Recommended only if Open and 9:20 are both positive and 9:20 is higher than Open (no dip).
+    // Any negative value, a dip from Open to 9:20, or a missing value puts the index under Not recommended.
+    const isRecommended = ([, index]: [string, HistoricalIndex]) => {
+      const open = index.change?.openPct;
+      const at920 = index.change?.pct920;
+      return typeof open === 'number' && typeof at920 === 'number' && open > 0 && at920 > 0 && at920 > open;
+    };
+    const recommended = indexEntries.filter(isRecommended);
+    // Rank gain = rank at Open minus rank at 9:20 (positive = climbed). Null if either rank is missing.
+    const rankGain = (key: string) => {
+      const atOpen = checkpointRanks.openPct.get(key);
+      const at920 = checkpointRanks.pct920.get(key);
+      return atOpen !== undefined && at920 !== undefined ? atOpen - at920 : null;
+    };
+    // Highest first; missing values last.
+    const compare = (a: number | null, b: number | null) => {
+      if (a === null && b === null) return 0;
+      if (a === null) return 1;
+      if (b === null) return -1;
+      return b - a;
+    };
+    const byRank = [...recommended].sort(
+      ([aKey, a], [bKey, b]) => compare(rankGain(aKey), rankGain(bKey)) || compare(indexDrive(a), indexDrive(b)),
+    );
+    const byChange = [...recommended].sort(
+      ([aKey, a], [bKey, b]) => compare(indexDrive(a), indexDrive(b)) || compare(rankGain(aKey), rankGain(bKey)),
+    );
+    return [
+      { title: 'Algo recommendations · by rank gain (Open → 9:20)', items: byRank },
+      { title: 'Algo recommendations · by change % (Open → 9:20)', items: byChange },
+      { title: 'Not recommended', items: indexEntries.filter((entry) => !isRecommended(entry)) },
+    ];
+  }, [indexEntries, indexAlgo, checkpointRanks]);
+
   const selected = selectedIndex && day ? day.indexes[selectedIndex] ?? null : null;
 
-  // Companies of the selected index, alphabetical by company name.
+  // Companies of the selected index: alphabetical by name, or highest % first for a checkpoint sort.
+  // Companies with no value for the chosen checkpoint go last.
   const stockEntries = useMemo(() => {
     if (!selected) return [] as Array<[string, HistoricalStock]>;
-    return Object.entries(selected.stocks).sort(([aKey, a], [bKey, b]) =>
+    const alphabetical = Object.entries(selected.stocks).sort(([aKey, a], [bKey, b]) =>
       stockTitle(aKey, a, namesByKey).localeCompare(stockTitle(bKey, b, namesByKey)),
     );
-  }, [selected, namesByKey]);
+    if (companySort === 'name') return alphabetical;
+    return [...alphabetical].sort(([, a], [, b]) => {
+      const av = stockChangeAt(a, companySort);
+      const bv = stockChangeAt(b, companySort);
+      if (av === null && bv === null) return 0;
+      if (av === null) return 1;
+      if (bv === null) return -1;
+      return bv - av;
+    });
+  }, [selected, namesByKey, companySort]);
+
+  // Company cards grid, shared by the plain list and both algo groups.
+  const renderStockGrid = (entries: Array<[string, HistoricalStock]>) => (
+    <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
+      {entries.map(([key, item]) => (
+        <div key={key} className="min-w-0 rounded-xl border border-slate-200 bg-white p-3">
+          <div className="mb-3 flex min-w-0 items-center gap-2">
+            <h3 className="min-w-0 truncate text-sm font-bold text-slate-900">{stockTitle(key, item, namesByKey)}</h3>
+            {item.gapUpPct !== null && item.gapUpPct !== undefined && (
+              <span
+                title="Gap at open vs previous close"
+                className={`shrink-0 rounded-full border px-2 py-0.5 text-xs font-extrabold tabular-nums ${gapBadgeTone(item.gapUpPct)}`}
+              >
+                {gapLabel(item.gapUpPct)} {pctLabel(item.gapUpPct)}
+              </span>
+            )}
+            {companySort !== 'name' && (
+              <span className={`shrink-0 text-xs font-extrabold tabular-nums ${pctTone(stockChangeAt(item, companySort))}`}>
+                {pctLabel(stockChangeAt(item, companySort))}
+              </span>
+            )}
+          </div>
+          <CandleStrip candles={item.fiveMinCandles} />
+        </div>
+      ))}
+    </div>
+  );
 
   return (
     <main className="w-full px-4 py-6">
@@ -239,6 +429,20 @@ export default function HistoricalMonitoringClient() {
         <p className="mb-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-3 text-sm font-medium text-rose-700">{datesError}</p>
       )}
 
+      {day && (
+        <section className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-4" aria-label="Day average index change">
+          {dayAverages.map((average) => (
+            <div key={average.label} className="rounded-xl border border-slate-200 bg-white/75 p-3 shadow-sm">
+              <div className="text-xs font-bold text-slate-600">Avg {average.label}</div>
+              <div className="text-xl font-extrabold tabular-nums text-slate-900">
+                {average.absolute === null ? '—' : `${average.absolute.toFixed(2)}%`}
+              </div>
+              <div className="text-[11px] font-semibold text-slate-500">{average.count} indexes</div>
+            </div>
+          ))}
+        </section>
+      )}
+
       <section className="mb-6 rounded-2xl border border-slate-200 bg-white/75 p-4 shadow-sm backdrop-blur md:p-5" aria-labelledby="historical-sectors-title">
         <div className="mb-4">
           <h2 id="historical-sectors-title" className="text-lg font-extrabold tracking-tight text-slate-900">
@@ -247,6 +451,32 @@ export default function HistoricalMonitoringClient() {
           <p className="text-xs font-medium text-slate-500">
             {tradeDate ? `Index change at open, 9:20, 9:25 and 9:30 · ${tradeDate}` : 'Pick a day'}
           </p>
+          <div className="mt-3 flex flex-wrap items-center gap-2" role="group" aria-label="Sort indexes">
+            <span className="mr-1 text-xs font-semibold text-slate-500">Sort indexes:</span>
+            {INDEX_SORTS.map((option) => (
+              <button
+                key={option.id}
+                type="button"
+                onClick={() => setIndexSort(option.id)}
+                aria-pressed={indexSort === option.id}
+                className={`rounded-md border px-3 py-1.5 text-xs font-semibold transition ${indexSort === option.id ? 'border-slate-800 bg-slate-800 text-white' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}
+              >
+                {option.label}
+              </button>
+            ))}
+            <button
+              type="button"
+              role="switch"
+              aria-checked={indexAlgo}
+              onClick={() => setIndexAlgo((on) => !on)}
+              className="ml-auto flex items-center gap-2 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+            >
+              <span className={`relative inline-flex h-4 w-7 items-center rounded-full transition ${indexAlgo ? 'bg-emerald-600' : 'bg-slate-300'}`}>
+                <span className={`inline-block h-3 w-3 transform rounded-full bg-white shadow transition ${indexAlgo ? 'translate-x-3.5' : 'translate-x-0.5'}`} />
+              </span>
+              Algo recommendations
+            </button>
+          </div>
         </div>
 
         {dayError && !day ? (
@@ -261,8 +491,20 @@ export default function HistoricalMonitoringClient() {
             No index data for this day.
           </p>
         ) : (
+          <div className="grid grid-cols-1 gap-6">
+            {indexGroups.map((group) => (
+              <div key={group.title ?? 'all'}>
+                {group.title && (
+                  <h3 className={`mb-3 text-sm font-extrabold ${group.title === 'Not recommended' ? 'text-rose-700' : 'text-emerald-700'}`}>
+                    {group.title} · {group.items.length}
+                  </h3>
+                )}
+                {group.items.length === 0 ? (
+                  <p className="text-sm font-medium text-slate-500">No indexes opened with a positive gap.</p>
+                ) : (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            {indexEntries.map(([key, index]) => {
+            {group.items.map(([key, index]) => {
+              const position = (indexRank.get(key) ?? 1) - 1;
               const active = key === selectedIndex;
               return (
                 <button
@@ -270,8 +512,14 @@ export default function HistoricalMonitoringClient() {
                   type="button"
                   onClick={() => setSelectedIndex(key)}
                   aria-pressed={active}
-                  className={`flex flex-col gap-3 rounded-xl border-2 ${cardTone(index.change)} px-4 py-3.5 text-left transition hover:-translate-y-0.5 hover:shadow-md ${active ? 'ring-2 ring-slate-800' : ''}`}
+                  className={`relative flex flex-col gap-3 rounded-xl border-2 ${cardTone(index.change)} px-4 py-3.5 text-left transition hover:-translate-y-0.5 hover:shadow-md ${active ? 'ring-2 ring-slate-800' : ''}`}
                 >
+                  <span
+                    title={`Position ${position + 1}`}
+                    className="absolute -right-2 -top-2 z-10 inline-flex h-7 min-w-7 items-center justify-center rounded-full bg-slate-800 px-2 text-xs font-extrabold tabular-nums text-white shadow-md ring-2 ring-white"
+                  >
+                    {position + 1}
+                  </span>
                   <div className="flex items-center justify-between gap-2">
                     <span className="truncate text-base font-bold text-black">{indexTitle(key, index)}</span>
                     {index.change?.openPct !== null && index.change?.openPct !== undefined && (
@@ -284,20 +532,36 @@ export default function HistoricalMonitoringClient() {
                   </div>
                   <div className="grid grid-cols-4 gap-2 text-center">
                     {([
-                      ['Open', index.change?.openPct],
-                      ['9:20', index.change?.pct920],
-                      ['9:25', index.change?.pct925],
-                      ['9:30', index.change?.pct930],
-                    ] as const).map(([label, value]) => (
-                      <div key={label}>
-                        <div className="text-[11px] font-bold text-slate-600">{label}</div>
-                        <div className={`text-sm font-extrabold tabular-nums ${pctTone(value)}`}>{pctLabel(value)}</div>
-                      </div>
-                    ))}
+                      ['Open', 'openPct'],
+                      ['9:20', 'pct920'],
+                      ['9:25', 'pct925'],
+                      ['9:30', 'pct930'],
+                    ] as const).map(([label, field]) => {
+                      const value = index.change?.[field];
+                      const rank = checkpointRanks[field].get(key);
+                      return (
+                        <div key={label}>
+                          <div className="text-[11px] font-bold text-slate-600">{label}</div>
+                          <div className={`text-sm font-extrabold tabular-nums ${pctTone(value)}`}>{pctLabel(value)}</div>
+                          <div className="text-[11px] font-bold tabular-nums text-slate-700">
+                            {rank ? `#${rank}` : '—'}
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
+                  {indexAlgo && (
+                    <div className="text-[11px] font-semibold tabular-nums text-slate-700">
+                      Open→9:20 {signedPts(indexDrive(index))} · rank {checkpointRanks.openPct.get(key) ?? '—'}→{checkpointRanks.pct920.get(key) ?? '—'}
+                    </div>
+                  )}
                 </button>
               );
             })}
+          </div>
+                )}
+              </div>
+            ))}
           </div>
         )}
       </section>
@@ -307,27 +571,24 @@ export default function HistoricalMonitoringClient() {
           <h2 id="historical-companies-title" className="mb-4 text-lg font-extrabold tracking-tight text-slate-900">
             {indexTitle(selectedIndex ?? '', selected)}
           </h2>
+          <div className="mb-4 flex flex-wrap items-center gap-2" role="group" aria-label="Sort companies">
+            <span className="mr-1 text-xs font-semibold text-slate-500">Sort by % change:</span>
+            {COMPANY_SORTS.map((option) => (
+              <button
+                key={option.id}
+                type="button"
+                onClick={() => setCompanySort(option.id)}
+                aria-pressed={companySort === option.id}
+                className={`rounded-md border px-3 py-1.5 text-xs font-semibold transition ${companySort === option.id ? 'border-slate-800 bg-slate-800 text-white' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
           {stockEntries.length === 0 ? (
             <p className="text-sm font-medium text-slate-500">No companies stored for this index.</p>
           ) : (
-            <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
-              {stockEntries.map(([key, item]) => (
-                <div key={key} className="min-w-0 rounded-xl border border-slate-200 bg-white p-3">
-                  <div className="mb-3 flex min-w-0 items-center gap-2">
-                    <h3 className="min-w-0 truncate text-sm font-bold text-slate-900">{stockTitle(key, item, namesByKey)}</h3>
-                    {item.gapUpPct !== null && item.gapUpPct !== undefined && (
-                      <span
-                        title="Gap at open vs previous close"
-                        className={`shrink-0 rounded-full border px-2 py-0.5 text-xs font-extrabold tabular-nums ${gapBadgeTone(item.gapUpPct)}`}
-                      >
-                        {gapLabel(item.gapUpPct)} {pctLabel(item.gapUpPct)}
-                      </span>
-                    )}
-                  </div>
-                  <CandleStrip candles={item.fiveMinCandles} />
-                </div>
-              ))}
-            </div>
+            renderStockGrid(stockEntries)
           )}
         </section>
       )}
