@@ -1,11 +1,12 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import CandleStrip, { type HistoricalCandle } from './CandleStrip';
 import DateCalendar from './DateCalendar';
 import { useAppDispatch, useAppSelector } from '@/lib/store/hooks';
 import { fetchInstrumentsMapping } from '@/lib/store/instrumentsSlice';
 import { runFunnel } from './strategies/funnel';
+import { checkTwoCandles, type CheckDirection, type TwoCandleResult } from './strategies/twoCandleCheck';
 import type { PickInput } from './strategies/types';
 
 // What a strategy card needs. `gap` is the dip (bullish) or bounce (bearish), shown as gapWord.
@@ -158,6 +159,11 @@ async function readApiError(response: Response, fallback: string) {
   return fallback;
 }
 
+// The stored candle that starts at HH:MM (IST), if present.
+function candleAt(candles: HistoricalCandle[], hhmm: string) {
+  return candles.find((candle) => candle.timestamp.slice(11, 16) === hhmm);
+}
+
 export default function HistoricalMonitoringClient() {
   const dispatch = useAppDispatch();
   const keyMapping = useAppSelector((state) => state.instruments.keyMapping);
@@ -171,6 +177,13 @@ export default function HistoricalMonitoringClient() {
   const [selectedIndex, setSelectedIndex] = useState<string | null>(null);
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [companySort, setCompanySort] = useState<CompanySort>('name');
+  // Algo calculations: picked indexes use a switch (their own direction); the others use Check bullish / Check bearish.
+  const [algoCalcOn, setAlgoCalcOn] = useState(false);
+  const [stockCheck, setStockCheck] = useState<CheckDirection | null>(null);
+  useEffect(() => {
+    setAlgoCalcOn(false);
+    setStockCheck(null);
+  }, [selectedIndex]);
   const [indexSort, setIndexSort] = useState<IndexSort>('avg');
   const [indexAlgo, setIndexAlgo] = useState(false);
 
@@ -517,8 +530,61 @@ export default function HistoricalMonitoringClient() {
     });
   }, [selected, namesByKey, companySort]);
 
+  // Algo calculations. A picked index checks its own direction (bullish for Pure bullish and Bullish reversal,
+  // bearish for Pure bearish and Bearish reversal) when its switch is on. Other indexes use Check bullish / Check bearish.
+  const pickedDirection: CheckDirection | null =
+    selectedIndex && (funnel.pureBullishKeys.has(selectedIndex) || funnel.bullishReversalKeys.has(selectedIndex))
+      ? 'bullish'
+      : selectedIndex && (funnel.pureBearishKeys.has(selectedIndex) || funnel.bearishReversalKeys.has(selectedIndex))
+        ? 'bearish'
+        : null;
+  const isPicked = pickedDirection !== null;
+  const checkDirection: CheckDirection | null = isPicked ? (algoCalcOn ? pickedDirection : null) : stockCheck;
+
+  // Two-candle check for each stock: candle 1 = 09:15 (09:15 to 09:19), candle 2 = 09:20 (09:20 to 09:24).
+  const checkedStocks = useMemo(() => {
+    if (!checkDirection) return null;
+    return stockEntries.map(([key, item]) => ({
+      key,
+      item,
+      check: checkTwoCandles(candleAt(item.fiveMinCandles, '09:15'), candleAt(item.fiveMinCandles, '09:20'), checkDirection),
+    }));
+  }, [stockEntries, checkDirection]);
+  const recommendedEntries = checkedStocks
+    ? checkedStocks
+        .filter((c) => c.check.result !== 'REJECTED')
+        .sort((a, b) => (a.check.result === 'GOLDEN' ? 0 : 1) - (b.check.result === 'GOLDEN' ? 0 : 1))
+        .map((c): [string, HistoricalStock] => [c.key, c.item])
+    : [];
+  const rejectedEntries = checkedStocks
+    ? checkedStocks.filter((c) => c.check.result === 'REJECTED').map((c): [string, HistoricalStock] => [c.key, c.item])
+    : [];
+  const checkByKey = new Map((checkedStocks ?? []).map((c) => [c.key, c.check]));
+
+  // Badge on each stock card: the result, with the two candle health scores and the reason on hover.
+  const checkBadgeFor = (key: string): ReactNode => {
+    const check: TwoCandleResult | undefined = checkByKey.get(key);
+    if (!check) return null;
+    const tone = check.result === 'GOLDEN'
+      ? 'border-amber-500 bg-amber-100 text-amber-800'
+      : check.result === 'SILVER'
+        ? 'border-slate-500 bg-slate-100 text-slate-700'
+        : 'border-rose-400 bg-white text-rose-700';
+    const scores = check.candle1.score !== null && check.candle2.score !== null
+      ? ` · ${Math.round(check.candle1.score)} / ${Math.round(check.candle2.score)}`
+      : '';
+    return (
+      <span
+        title={`${check.reason}. Health score: 09:15 / 09:20`}
+        className={`shrink-0 rounded-full border px-2 py-0.5 text-xs font-extrabold tabular-nums ${tone}`}
+      >
+        {check.label}{scores}
+      </span>
+    );
+  };
+
   // Company cards grid, shared by the plain list and both algo groups.
-  const renderStockGrid = (entries: Array<[string, HistoricalStock]>) => (
+  const renderStockGrid = (entries: Array<[string, HistoricalStock]>, badgeFor?: (key: string) => ReactNode) => (
     <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
       {entries.map(([key, item]) => (
         <div key={key} className="min-w-0 rounded-xl border border-slate-200 bg-white p-3">
@@ -537,6 +603,7 @@ export default function HistoricalMonitoringClient() {
                 {pctLabel(stockChangeAt(item, companySort))}
               </span>
             )}
+            {badgeFor?.(key)}
           </div>
           <CandleStrip candles={item.fiveMinCandles} />
         </div>
@@ -752,8 +819,58 @@ export default function HistoricalMonitoringClient() {
               </button>
             ))}
           </div>
+          <div className="mb-4 flex flex-wrap items-center gap-2">
+            {isPicked ? (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={algoCalcOn}
+                onClick={() => setAlgoCalcOn((on) => !on)}
+                className="flex items-center gap-2 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+              >
+                <span className={`relative inline-flex h-4 w-7 items-center rounded-full transition ${algoCalcOn ? 'bg-emerald-600' : 'bg-slate-300'}`}>
+                  <span className={`inline-block h-3 w-3 transform rounded-full bg-white shadow transition ${algoCalcOn ? 'translate-x-3.5' : 'translate-x-0.5'}`} />
+                </span>
+                Algo calculations ({pickedDirection} check)
+              </button>
+            ) : (
+              <>
+                <span className="mr-1 text-xs font-semibold text-slate-500">Check against:</span>
+                {(['bullish', 'bearish'] as const).map((direction) => (
+                  <button
+                    key={direction}
+                    type="button"
+                    onClick={() => setStockCheck((current) => (current === direction ? null : direction))}
+                    aria-pressed={stockCheck === direction}
+                    className={`rounded-md border px-3 py-1.5 text-xs font-semibold capitalize transition ${stockCheck === direction ? 'border-slate-800 bg-slate-800 text-white' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}
+                  >
+                    {direction}
+                  </button>
+                ))}
+              </>
+            )}
+          </div>
           {stockEntries.length === 0 ? (
             <p className="text-sm font-medium text-slate-500">No companies stored for this index.</p>
+          ) : checkedStocks ? (
+            <div className="grid grid-cols-1 gap-6">
+              <div>
+                <h3 className="mb-3 text-sm font-extrabold text-emerald-700">Recommended · {recommendedEntries.length}</h3>
+                {recommendedEntries.length === 0 ? (
+                  <p className="text-sm font-medium text-slate-500">No stock passed the two-candle check.</p>
+                ) : (
+                  renderStockGrid(recommendedEntries, checkBadgeFor)
+                )}
+              </div>
+              <div>
+                <h3 className="mb-3 text-sm font-extrabold text-rose-700">Not recommended · {rejectedEntries.length}</h3>
+                {rejectedEntries.length === 0 ? (
+                  <p className="text-sm font-medium text-slate-500">No rejected stocks.</p>
+                ) : (
+                  renderStockGrid(rejectedEntries, checkBadgeFor)
+                )}
+              </div>
+            </div>
           ) : (
             renderStockGrid(stockEntries)
           )}
