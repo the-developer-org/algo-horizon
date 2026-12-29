@@ -421,7 +421,7 @@ export default function HistoricalMonitoringClient() {
               {list.length === 0 ? (
                 <p className="text-sm font-medium text-slate-500">No {band} sector</p>
               ) : (
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">{list.map(renderPick)}</div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">{list.map(renderPick)}</div>
               )}
             </div>
           ))}
@@ -434,14 +434,27 @@ export default function HistoricalMonitoringClient() {
   const renderBearishPick = (pick: BearishPick) => {
     const index = day?.indexes[pick.key];
     const active = pick.key === selectedIndex;
-    const bandName = pick.tier === 'golden' ? 'Golden' : pick.tier === 'bronze' ? 'Bronze' : 'Silver';
+    // Band colours match the Pure bullish cards; only the Pure bearish tag is added.
+    const golden = pick.tier === 'golden';
+    const bronze = pick.tier === 'bronze';
+    const bandName = golden ? 'Golden' : bronze ? 'Bronze' : 'Silver';
+    const cardColours = golden
+      ? 'border-amber-400 bg-amber-50'
+      : bronze
+        ? 'border-[#b87333] bg-[#f6e7d8]'
+        : 'border-slate-400 bg-slate-100';
+    const badgeColours = golden
+      ? 'border-amber-500 bg-amber-100 text-amber-800'
+      : bronze
+        ? 'border-[#b87333] bg-[#e9c39b] text-[#4a2a10]'
+        : 'border-slate-500 bg-white text-slate-700';
     return (
       <button
         key={pick.key}
         type="button"
         onClick={() => setSelectedIndex(pick.key)}
         aria-pressed={active}
-        className={`flex flex-col gap-2 rounded-xl border-2 border-rose-400 bg-rose-50 px-4 py-3 text-left transition hover:-translate-y-0.5 hover:shadow-md ${active ? 'ring-2 ring-slate-800' : ''}`}
+        className={`flex flex-col gap-2 rounded-xl border-2 ${cardColours} px-4 py-3 text-left transition hover:-translate-y-0.5 hover:shadow-md ${active ? 'ring-2 ring-slate-800' : ''}`}
       >
         <div className="flex items-center justify-between gap-2">
           <span className="truncate text-base font-bold text-black">{pick.name}</span>
@@ -449,13 +462,13 @@ export default function HistoricalMonitoringClient() {
             <span className="rounded-full border border-rose-700 bg-rose-700 px-2 py-0.5 text-xs font-extrabold text-white">
               Pure bearish
             </span>
-            <span className="rounded-full border border-rose-500 bg-rose-100 px-2 py-0.5 text-xs font-extrabold text-rose-800">
+            <span className={`rounded-full border px-2 py-0.5 text-xs font-extrabold ${badgeColours}`}>
               {bandName}
             </span>
           </span>
         </div>
         <div className="flex items-baseline justify-between text-xs font-semibold text-slate-700">
-          <span className="font-extrabold text-rose-900">
+          <span className={`font-extrabold ${golden ? 'text-amber-900' : bronze ? 'text-[#4a2a10]' : 'text-slate-900'}`}>
             S Factor <span className="tabular-nums">{pick.score.toFixed(2)}</span>
           </span>
           {pick.tier !== 'golden' && <span>bounce <span className="font-extrabold tabular-nums text-black">{pick.rebound.toFixed(2)}</span></span>}
@@ -503,7 +516,7 @@ export default function HistoricalMonitoringClient() {
               {list.length === 0 ? (
                 <p className="text-sm font-medium text-slate-500">No {band} sector</p>
               ) : (
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">{list.map(renderBearishPick)}</div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">{list.map(renderBearishPick)}</div>
               )}
             </div>
           ))}
@@ -657,8 +670,12 @@ export default function HistoricalMonitoringClient() {
           </p>
         ) : (
           <div className="grid grid-cols-1 gap-6">
-            {algoPicksSection}
-            {algoBearishSection}
+            {indexAlgo && (
+              <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+                {algoPicksSection}
+                {algoBearishSection}
+              </div>
+            )}
             {indexGroups.map((group) => (
               <div key={group.title ?? 'all'}>
                 {group.title && (
