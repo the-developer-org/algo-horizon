@@ -1,13 +1,13 @@
 // Pure bullish (Sector selection handoff). Values are % change vs yesterday's close; rank 1 = highest of 16.
 // Golden: still rising at 9:25. Silver: a dip from 9:20 under half the Open-to-9:20 rise.
-// Bronze: a dip from half the rise up to 75% of it. Each band keeps the other checks (Open above 0, 9:20 above Open, min rise).
+// Bronze: a dip from half the rise up to 75% of it. Each band keeps the other checks (Open 0 or above, 9:20 above Open, min rise).
 // minLevel: at least one of the 9:20 or 9:25 values must be at this or higher for the band (Open and 9:30 are not checked).
 import type { BullishTier, Pick, PickInput } from './types';
 
 export const PURE_BULLISH_CONFIG = {
   minRise: 0.05,
   totalRanked: 16,
-  exclude: ['Nifty 50'],
+  exclude: [] as string[], // Nifty Media is removed on the page before the strategies run; no other index is excluded.
   minLevel: { golden: 0.30, silver: 0.25, bronze: 0.25 } as Record<BullishTier, number>,
 };
 
@@ -31,14 +31,24 @@ export function selectPureBullish(rows: PickInput[], cfg = PURE_BULLISH_CONFIG):
     return null;
   };
 
+  // Band: the shape from 9:25 vs 9:20 (tierOf), then the size. At least one of 9:20 or 9:25 must reach the floor.
+  // A Golden-shaped move that misses the Golden floor (0.30) but reaches 0.25 is Silver, with or without a pullback.
+  const reaches = (r: PickInput, floor: number) => bp(r.c920) >= bp(floor) || bp(r.c925) >= bp(floor);
+  const bandOf = (r: PickInput): BullishTier | null => {
+    const shape = tierOf(r);
+    if (!shape) return null;
+    if (shape === 'golden') {
+      if (reaches(r, cfg.minLevel.golden)) return 'golden';
+      return reaches(r, cfg.minLevel.silver) ? 'silver' : null;
+    }
+    return reaches(r, cfg.minLevel[shape]) ? shape : null;
+  };
+
   const q = rows.filter((r) => {
     if (cfg.exclude.includes(r.name)) return false;
-    if (!(bp(r.open) > 0 && bp(r.c920) > bp(r.open) && bp(r.c925) - bp(r.open) >= bp(cfg.minRise))) return false;
-    const tier = tierOf(r);
-    if (!tier) return false;
-    // Band minimum at 9:20 or 9:25 (at least one must pass; Open is not checked).
-    const floor = bp(cfg.minLevel[tier]);
-    return bp(r.c920) >= floor || bp(r.c925) >= floor;
+    // Open 0 or above: an Open of exactly 0 goes here when 9:20 is above it, and to Pure bearish when 9:20 is below it.
+    if (!(bp(r.open) >= 0 && bp(r.c920) > bp(r.open) && bp(r.c925) - bp(r.open) >= bp(cfg.minRise))) return false;
+    return bandOf(r) !== null;
   });
 
   const maxLevel = Math.max(...q.map((r) => bp(r.c925)));
@@ -47,7 +57,7 @@ export function selectPureBullish(rows: PickInput[], cfg = PURE_BULLISH_CONFIG):
 
   const scored: Pick[] = q.map((r) => ({
     ...r,
-    tier: tierOf(r) as BullishTier,
+    tier: bandOf(r) as BullishTier,
     dip: Math.max(bp(r.c920) - bp(r.c925), 0) / 100,
     score: (bp(r.c925) / maxLevel
       + (bp(r.c925) - bp(r.open)) / maxRise

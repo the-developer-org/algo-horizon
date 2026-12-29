@@ -6,8 +6,34 @@ import DateCalendar from './DateCalendar';
 import { useAppDispatch, useAppSelector } from '@/lib/store/hooks';
 import { fetchInstrumentsMapping } from '@/lib/store/instrumentsSlice';
 import { runFunnel } from './strategies/funnel';
-import type { Pick, PickInput } from './strategies/types';
-import type { BearishPick } from './strategies/pureBearish';
+import type { PickInput } from './strategies/types';
+
+// What a strategy card needs. `gap` is the dip (bullish) or bounce (bearish), shown as gapWord.
+type CardPick = {
+  key: string;
+  name: string;
+  tier: 'golden' | 'silver' | 'bronze';
+  score: number;
+  gap: number;
+  gapWord: 'dip' | 'bounce';
+};
+type CardBands = { golden: CardPick[]; silver: CardPick[]; bronze: CardPick[] };
+
+function toCardBands<T extends { key: string; name: string; tier: 'golden' | 'silver' | 'bronze'; score: number }>(
+  result: { golden: T[]; silver: T[]; bronze: T[] },
+  gapOf: (pick: T) => number,
+  gapWord: 'dip' | 'bounce',
+): CardBands {
+  const card = (pick: T): CardPick => ({
+    key: pick.key,
+    name: pick.name,
+    tier: pick.tier,
+    score: pick.score,
+    gap: gapOf(pick),
+    gapWord,
+  });
+  return { golden: result.golden.map(card), silver: result.silver.map(card), bronze: result.bronze.map(card) };
+}
 
 // Day shown until the picker is wired to "latest available" (see DEFAULT_DATE_OVERRIDE below).
 const DEFAULT_DATE_OVERRIDE = '2026-12-18';
@@ -327,116 +353,26 @@ export default function HistoricalMonitoringClient() {
     }
     return runFunnel(rows);
   }, [alphabeticalIndexEntries, checkpointRanks]);
-  const picks = funnel.bullish;
   const waitingFor925 = !alphabeticalIndexEntries.some(([, index]) => typeof index.change?.pct925 === 'number');
 
   // Algo on: the Pure bullish section above, and every index no strategy caught under Not recommended.
   // Algo off: all indexes in the current card order.
   const indexGroups = useMemo((): Array<{ title: string | null; items: Array<[string, HistoricalIndex]> }> => {
     if (!indexAlgo) return [{ title: null, items: indexEntries }];
-    const caught = (key: string) => funnel.bullishKeys.has(key) || funnel.bearishKeys.has(key);
+    const caught = (key: string) =>
+      funnel.pureBullishKeys.has(key) ||
+      funnel.bullishReversalKeys.has(key) ||
+      funnel.pureBearishKeys.has(key) ||
+      funnel.bearishReversalKeys.has(key);
     return [{ title: 'Not recommended', items: indexEntries.filter(([key]) => !caught(key)) }];
   }, [indexEntries, indexAlgo, funnel]);
 
-  const renderPick = (pick: Pick) => {
+  // One card per index. Band colours are the same for every strategy; the tag names the strategy.
+  const renderStrategyCard = (pick: CardPick, tagLabel: string, tagClass: string) => {
     const index = day?.indexes[pick.key];
     const golden = pick.tier === 'golden';
     const bronze = pick.tier === 'bronze';
     const active = pick.key === selectedIndex;
-    const cardColours = golden
-      ? 'border-amber-400 bg-amber-50'
-      : bronze
-        ? 'border-[#b87333] bg-[#f6e7d8]'
-        : 'border-slate-400 bg-slate-100';
-    const badgeColours = golden
-      ? 'border-amber-500 bg-amber-100 text-amber-800'
-      : bronze
-        ? 'border-[#b87333] bg-[#e9c39b] text-[#4a2a10]'
-        : 'border-slate-500 bg-white text-slate-700';
-    return (
-      <button
-        key={pick.key}
-        type="button"
-        onClick={() => setSelectedIndex(pick.key)}
-        aria-pressed={active}
-        className={`flex flex-col gap-2 rounded-xl border-2 ${cardColours} px-4 py-3 text-left transition hover:-translate-y-0.5 hover:shadow-md ${active ? 'ring-2 ring-slate-800' : ''}`}
-      >
-        <div className="flex items-center justify-between gap-2">
-          <span className="truncate text-base font-bold text-black">{pick.name}</span>
-          <span className="flex shrink-0 items-center gap-1.5">
-            <span className="rounded-full border border-emerald-600 bg-emerald-600 px-2 py-0.5 text-xs font-extrabold text-white">
-              Pure bullish
-            </span>
-            <span className={`rounded-full border px-2 py-0.5 text-xs font-extrabold ${badgeColours}`}>
-              {golden ? 'Golden' : bronze ? 'Bronze' : 'Silver'}
-            </span>
-          </span>
-        </div>
-        <div className="flex items-baseline justify-between text-xs font-semibold text-slate-700">
-          <span className={`font-extrabold ${golden ? 'text-amber-900' : bronze ? 'text-[#4a2a10]' : 'text-slate-900'}`}>
-            S Factor <span className="tabular-nums">{pick.score.toFixed(2)}</span>
-          </span>
-          {!golden && <span>dip <span className="font-extrabold tabular-nums text-black">{pick.dip.toFixed(2)}</span></span>}
-        </div>
-        <div className="grid grid-cols-3 gap-2 text-center">
-          {([
-            ['Open', 'openPct'],
-            ['9:20', 'pct920'],
-            ['9:25', 'pct925'],
-          ] as const).map(([label, field]) => {
-            const value = index?.change?.[field];
-            const rank = checkpointRanks[field].get(pick.key);
-            return (
-              <div key={label}>
-                <div className="text-[11px] font-bold text-slate-600">{label}</div>
-                <div className={`text-sm font-extrabold tabular-nums ${pctTone(value)}`}>{pctLabel(value)}</div>
-                <div className="text-[11px] font-bold tabular-nums text-slate-700">{rank ? `#${rank}` : '—'}</div>
-              </div>
-            );
-          })}
-        </div>
-      </button>
-    );
-  };
-
-  const algoPicksSection = indexAlgo ? (
-    <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" aria-label="Algo picks">
-      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="text-sm font-extrabold text-slate-900">Pure bullish · 9:25</h3>
-        <span className="text-xs font-semibold text-slate-500">Golden, then Silver, then Bronze</span>
-      </div>
-      {waitingFor925 ? (
-        <p className="text-sm font-medium text-slate-500">Waiting for 9:25</p>
-      ) : picks.golden.length === 0 && picks.silver.length === 0 && picks.bronze.length === 0 ? (
-        <p className="text-sm font-bold text-slate-700">No trade</p>
-      ) : (
-        <div className="grid gap-4">
-          {([
-            ['Golden', picks.golden],
-            ['Silver', picks.silver],
-            ['Bronze', picks.bronze],
-          ] as const).map(([band, list]) => (
-            <div key={band}>
-              <h4 className="mb-2 text-xs font-extrabold text-slate-700">{band} · {list.length}</h4>
-              {list.length === 0 ? (
-                <p className="text-sm font-medium text-slate-500">No {band} sector</p>
-              ) : (
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">{list.map(renderPick)}</div>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
-    </section>
-  ) : null;
-
-  // Pure bearish: its own section, from the leftovers after Pure bullish. Same bands as bullish, in rose.
-  const renderBearishPick = (pick: BearishPick) => {
-    const index = day?.indexes[pick.key];
-    const active = pick.key === selectedIndex;
-    // Band colours match the Pure bullish cards; only the Pure bearish tag is added.
-    const golden = pick.tier === 'golden';
-    const bronze = pick.tier === 'bronze';
     const bandName = golden ? 'Golden' : bronze ? 'Bronze' : 'Silver';
     const cardColours = golden
       ? 'border-amber-400 bg-amber-50'
@@ -456,22 +392,20 @@ export default function HistoricalMonitoringClient() {
         aria-pressed={active}
         className={`flex flex-col gap-2 rounded-xl border-2 ${cardColours} px-4 py-3 text-left transition hover:-translate-y-0.5 hover:shadow-md ${active ? 'ring-2 ring-slate-800' : ''}`}
       >
-        <div className="flex items-center justify-between gap-2">
-          <span className="truncate text-base font-bold text-black">{pick.name}</span>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="min-w-0 truncate text-base font-bold text-black">{pick.name}</span>
           <span className="flex shrink-0 items-center gap-1.5">
-            <span className="rounded-full border border-rose-700 bg-rose-700 px-2 py-0.5 text-xs font-extrabold text-white">
-              Pure bearish
-            </span>
-            <span className={`rounded-full border px-2 py-0.5 text-xs font-extrabold ${badgeColours}`}>
-              {bandName}
-            </span>
+            <span className={`rounded-full border px-2 py-0.5 text-xs font-extrabold ${tagClass}`}>{tagLabel}</span>
+            <span className={`rounded-full border px-2 py-0.5 text-xs font-extrabold ${badgeColours}`}>{bandName}</span>
           </span>
         </div>
         <div className="flex items-baseline justify-between text-xs font-semibold text-slate-700">
           <span className={`font-extrabold ${golden ? 'text-amber-900' : bronze ? 'text-[#4a2a10]' : 'text-slate-900'}`}>
             S Factor <span className="tabular-nums">{pick.score.toFixed(2)}</span>
           </span>
-          {pick.tier !== 'golden' && <span>bounce <span className="font-extrabold tabular-nums text-black">{pick.rebound.toFixed(2)}</span></span>}
+          {!golden && (
+            <span>{pick.gapWord} <span className="font-extrabold tabular-nums text-black">{pick.gap.toFixed(2)}</span></span>
+          )}
         </div>
         <div className="grid grid-cols-3 gap-2 text-center">
           {([
@@ -494,35 +428,73 @@ export default function HistoricalMonitoringClient() {
     );
   };
 
-  const algoBearishSection = indexAlgo ? (
-    <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" aria-label="Pure bearish">
-      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="text-sm font-extrabold text-slate-900">Pure bearish · 9:25</h3>
-        <span className="text-xs font-semibold text-slate-500">Golden, then Silver, then Bronze</span>
-      </div>
-      {waitingFor925 ? (
-        <p className="text-sm font-medium text-slate-500">Waiting for 9:25</p>
-      ) : funnel.bearish.golden.length === 0 && funnel.bearish.silver.length === 0 && funnel.bearish.bronze.length === 0 ? (
-        <p className="text-sm font-bold text-slate-700">No trade</p>
-      ) : (
-        <div className="grid gap-4">
-          {([
-            ['Golden', funnel.bearish.golden],
-            ['Silver', funnel.bearish.silver],
-            ['Bronze', funnel.bearish.bronze],
-          ] as const).map(([band, list]) => (
-            <div key={band}>
-              <h4 className="mb-2 text-xs font-extrabold text-slate-700">{band} · {list.length}</h4>
-              {list.length === 0 ? (
-                <p className="text-sm font-medium text-slate-500">No {band} sector</p>
-              ) : (
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">{list.map(renderBearishPick)}</div>
-              )}
+  // The four strategy columns, in display order.
+  const strategyColumns = [
+    {
+      title: 'Pure bullish',
+      tagLabel: 'Pure bullish',
+      tagClass: 'border-emerald-600 bg-emerald-600 text-white',
+      bands: toCardBands(funnel.pureBullish, (p) => p.dip, 'dip'),
+    },
+    {
+      title: 'Bullish reversal',
+      tagLabel: 'Bullish reversal',
+      tagClass: 'border-sky-600 bg-sky-600 text-white',
+      bands: toCardBands(funnel.bullishReversal, (p) => p.dip, 'dip'),
+    },
+    {
+      title: 'Bearish reversal',
+      tagLabel: 'Bearish reversal',
+      tagClass: 'border-rose-500 bg-rose-500 text-white',
+      bands: toCardBands(funnel.bearishReversal, (p) => p.rebound, 'bounce'),
+    },
+    {
+      title: 'Pure bearish',
+      tagLabel: 'Pure bearish',
+      tagClass: 'border-rose-700 bg-rose-700 text-white',
+      bands: toCardBands(funnel.pureBearish, (p) => p.rebound, 'bounce'),
+    },
+  ];
+
+  const algoStrategySection = indexAlgo ? (
+    <div className="grid grid-cols-1 gap-6 md:grid-cols-2 xl:grid-cols-4">
+      {strategyColumns.map((column) => {
+        const { golden, silver, bronze } = column.bands;
+        const empty = golden.length === 0 && silver.length === 0 && bronze.length === 0;
+        return (
+          <section key={column.title} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" aria-label={column.title}>
+            <div className="mb-3">
+              <h3 className="text-sm font-extrabold text-slate-900">{column.title} · 9:25</h3>
+              <span className="text-xs font-semibold text-slate-500">Golden, then Silver, then Bronze</span>
             </div>
-          ))}
-        </div>
-      )}
-    </section>
+            {waitingFor925 ? (
+              <p className="text-sm font-medium text-slate-500">Waiting for 9:25</p>
+            ) : empty ? (
+              <p className="text-sm font-bold text-slate-700">No trade</p>
+            ) : (
+              <div className="grid gap-4">
+                {([
+                  ['Golden', golden],
+                  ['Silver', silver],
+                  ['Bronze', bronze],
+                ] as const).map(([band, list]) => (
+                  <div key={band}>
+                    <h4 className="mb-2 text-xs font-extrabold text-slate-700">{band} · {list.length}</h4>
+                    {list.length === 0 ? (
+                      <p className="text-sm font-medium text-slate-500">No {band} sector</p>
+                    ) : (
+                      <div className="grid grid-cols-1 gap-3">
+                        {list.map((pick) => renderStrategyCard(pick, column.tagLabel, column.tagClass))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        );
+      })}
+    </div>
   ) : null;
 
   const selected = selectedIndex && day ? day.indexes[selectedIndex] ?? null : null;
@@ -670,12 +642,7 @@ export default function HistoricalMonitoringClient() {
           </p>
         ) : (
           <div className="grid grid-cols-1 gap-6">
-            {indexAlgo && (
-              <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
-                {algoPicksSection}
-                {algoBearishSection}
-              </div>
-            )}
+            {algoStrategySection}
             {indexGroups.map((group) => (
               <div key={group.title ?? 'all'}>
                 {group.title && (
@@ -707,12 +674,22 @@ export default function HistoricalMonitoringClient() {
                   <div className="flex items-center justify-between gap-2">
                     <span className="truncate text-base font-bold text-black">{indexTitle(key, index)}</span>
                     <span className="flex shrink-0 items-center gap-1.5">
-                      {indexAlgo && funnel.bullishKeys.has(key) && (
+                      {indexAlgo && funnel.pureBullishKeys.has(key) && (
                         <span className="rounded-full border border-emerald-600 bg-emerald-600 px-2 py-0.5 text-xs font-extrabold text-white">
                           Pure bullish
                         </span>
                       )}
-                      {indexAlgo && funnel.bearishKeys.has(key) && (
+                      {indexAlgo && funnel.bullishReversalKeys.has(key) && (
+                        <span className="rounded-full border border-sky-600 bg-sky-600 px-2 py-0.5 text-xs font-extrabold text-white">
+                          Bullish reversal
+                        </span>
+                      )}
+                      {indexAlgo && funnel.bearishReversalKeys.has(key) && (
+                        <span className="rounded-full border border-rose-500 bg-rose-500 px-2 py-0.5 text-xs font-extrabold text-white">
+                          Bearish reversal
+                        </span>
+                      )}
+                      {indexAlgo && funnel.pureBearishKeys.has(key) && (
                         <span className="rounded-full border border-rose-700 bg-rose-700 px-2 py-0.5 text-xs font-extrabold text-white">
                           Pure bearish
                         </span>

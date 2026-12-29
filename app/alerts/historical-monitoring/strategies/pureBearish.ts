@@ -18,7 +18,7 @@ import type { PickInput } from './types';
 export const PURE_BEARISH_CONFIG = {
   minFall: 0.05,
   totalRanked: 16,
-  exclude: ['Nifty 50'],
+  exclude: [] as string[], // Nifty Media is removed on the page before the strategies run; no other index is excluded.
   minLevel: { golden: 0.30, silver: 0.25, bronze: 0.25 } as Record<BearishTier, number>,
 };
 
@@ -50,14 +50,24 @@ export function selectPureBearish(rows: PickInput[], cfg = PURE_BEARISH_CONFIG):
     return null;
   };
 
+  // Band: the shape from 9:25 vs 9:20 (tierOf), then the size. At least one of 9:20 or 9:25 must reach the floor (negative side).
+  // A Golden-shaped move that misses the Golden floor (-0.30) but reaches -0.25 is Silver, with or without a bounce.
+  const reaches = (r: PickInput, floor: number) => -bp(r.c920) >= bp(floor) || -bp(r.c925) >= bp(floor);
+  const bandOf = (r: PickInput): BearishTier | null => {
+    const shape = tierOf(r);
+    if (!shape) return null;
+    if (shape === 'golden') {
+      if (reaches(r, cfg.minLevel.golden)) return 'golden';
+      return reaches(r, cfg.minLevel.silver) ? 'silver' : null;
+    }
+    return reaches(r, cfg.minLevel[shape]) ? shape : null;
+  };
+
   const q = rows.filter((r) => {
     if (cfg.exclude.includes(r.name)) return false;
-    if (!(bp(r.open) < 0 && bp(r.c920) < bp(r.open) && bp(r.open) - bp(r.c925) >= bp(cfg.minFall))) return false;
-    const tier = tierOf(r);
-    if (!tier) return false;
-    // Band minimum at 9:20 or 9:25, on the negative side (at least one must pass; Open is not checked).
-    const floor = bp(cfg.minLevel[tier]);
-    return -bp(r.c920) >= floor || -bp(r.c925) >= floor;
+    // Open 0 or below: an Open of exactly 0 goes here when 9:20 is below it, and to Pure bullish when 9:20 is above it.
+    if (!(bp(r.open) <= 0 && bp(r.c920) < bp(r.open) && bp(r.open) - bp(r.c925) >= bp(cfg.minFall))) return false;
+    return bandOf(r) !== null;
   });
 
   const maxLevel = Math.max(...q.map((r) => -bp(r.c925)));
@@ -66,7 +76,7 @@ export function selectPureBearish(rows: PickInput[], cfg = PURE_BEARISH_CONFIG):
 
   const scored: BearishPick[] = q.map((r) => ({
     ...r,
-    tier: tierOf(r) as BearishTier,
+    tier: bandOf(r) as BearishTier,
     rebound: Math.max(bp(r.c925) - bp(r.c920), 0) / 100,
     score: (-bp(r.c925) / maxLevel
       + (bp(r.open) - bp(r.c925)) / maxFall
