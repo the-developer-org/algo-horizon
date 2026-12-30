@@ -199,7 +199,8 @@ export default function HistoricalMonitoringClient() {
   const [indexSort, setIndexSort] = useState<IndexSort>('avg');
   const [indexAlgo, setIndexAlgo] = useState(false);
   // The options analysis modal: the open stock's name and analysis, or null when closed.
-  const [optionsView, setOptionsView] = useState<{ title: string; analysis: OptionsProfitAnalysis } | null>(null);
+  // The stock whose options modal is open. Its analysis is read from the day document, so a re-run updates it.
+  const [optionsView, setOptionsView] = useState<{ key: string; title: string } | null>(null);
   // The options calculation in progress or last failed, for one stock.
   const [optionsRun, setOptionsRun] = useState<{ key: string; state: 'running' | 'error'; message?: string } | null>(null);
   const closeOptions = useCallback(() => setOptionsView(null), []);
@@ -687,6 +688,15 @@ export default function HistoricalMonitoringClient() {
     );
   };
 
+  // The open stock's current analysis (from the day document) and the request that re-runs it.
+  const viewedOptions = (() => {
+    if (!optionsView || !selected || !selectedIndex) return null;
+    const stock = selected.stocks[optionsView.key];
+    if (!stock?.optionsProfitAnalysis) return null;
+    const body = optionsRequestFor(optionsView.key, stock);
+    return { analysis: stock.optionsProfitAnalysis, body };
+  })();
+
   // Company cards grid, shared by the plain list and both algo groups.
   const renderStockGrid = (
     entries: Array<[string, HistoricalStock]>,
@@ -718,7 +728,7 @@ export default function HistoricalMonitoringClient() {
           {item.optionsProfitAnalysis && (
             <OptionsResultBox
               analysis={item.optionsProfitAnalysis}
-              onOpen={(analysis) => setOptionsView({ title: stockTitle(key, item, namesByKey), analysis })}
+              onOpen={() => setOptionsView({ key, title: stockTitle(key, item, namesByKey) })}
             />
           )}
           <CandleStrip candles={item.fiveMinCandles} />
@@ -1050,8 +1060,15 @@ export default function HistoricalMonitoringClient() {
         </section>
       )}
 
-      {optionsView && (
-        <OptionsProfitModal title={optionsView.title} analysis={optionsView.analysis} onClose={closeOptions} />
+      {optionsView && viewedOptions && (
+        <OptionsProfitModal
+          title={optionsView.title}
+          analysis={viewedOptions.analysis}
+          onClose={closeOptions}
+          onRerun={viewedOptions.body ? () => void runOptions(optionsView.key, viewedOptions.body!) : undefined}
+          rerunning={optionsRun?.state === 'running' && optionsRun.key === optionsView.key}
+          rerunError={optionsRun?.state === 'error' && optionsRun.key === optionsView.key ? optionsRun.message : undefined}
+        />
       )}
     </main>
   );

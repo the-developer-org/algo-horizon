@@ -27,6 +27,8 @@ export type OptionsProfitAnalysis = {
   daysToMaxProfit: number;
   absoluteProfitCandle: HistoricalCandle | null;
   maxProfitCandle: HistoricalCandle | null;
+  // Can be null when no max loss candle was recorded.
+  maxLossCandle: HistoricalCandle | null;
 };
 
 // Formatting helpers. Missing or non-finite numbers show a dash.
@@ -116,36 +118,52 @@ function ProfitTile({
   percentage,
   date,
   candle,
+  border = 'border-slate-200',
 }: {
   label: string;
   value: number;
   percentage: number;
   date: string | null;
   candle: HistoricalCandle | null;
+  border?: string;
 }) {
+  // Price and percentage: green at 10% or more, amber under 10%.
+  const tone = percentage >= 10 ? 'text-emerald-700' : 'text-amber-700';
   return (
-    <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
+    <div className={`rounded-lg border-2 ${border} bg-transparent px-3 py-2.5`}>
       <div className="text-[11px] font-bold text-slate-600">{label}</div>
-      <div className="text-xl font-extrabold tabular-nums text-slate-900">{price(value)}</div>
-      <div className="my-1.5 border-t border-slate-300" aria-hidden="true" />
-      <div className={`text-xl font-extrabold tabular-nums ${toneOf(percentage)}`}>{pct(percentage)}</div>
+      <div className={`text-xl font-extrabold tabular-nums ${tone}`}>{price(value)}</div>
+      <div className={`my-1.5 border-t-2 ${border}`} aria-hidden="true" />
+      <div className={`text-xl font-extrabold tabular-nums ${tone}`}>{pct(percentage)}</div>
       <div className="mt-0.5 text-[11px] font-semibold tabular-nums text-slate-500">{profitDateHint(date, candle)}</div>
     </div>
   );
 }
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+function Section({ title, children, tone = 'border-slate-200 bg-white' }: { title: string; children: ReactNode; tone?: string }) {
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+    <section className={`rounded-xl border p-4 shadow-sm ${tone}`}>
       <h3 className="mb-3 text-xs font-extrabold uppercase tracking-wide text-slate-600">{title}</h3>
       {children}
     </section>
   );
 }
 
-function Tile({ label, value, tone = 'text-slate-900', hint }: { label: string; value: string; tone?: string; hint?: string }) {
+function Tile({
+  label,
+  value,
+  tone = 'text-slate-900',
+  hint,
+  border = 'border-slate-200',
+}: {
+  label: string;
+  value: string;
+  tone?: string;
+  hint?: string;
+  border?: string;
+}) {
   return (
-    <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
+    <div className={`rounded-lg border-2 ${border} bg-transparent px-3 py-2.5`}>
       <div className="text-[11px] font-bold text-slate-600">{label}</div>
       <div className={`text-xl font-extrabold tabular-nums ${tone}`}>{value}</div>
       {hint && <div className="mt-0.5 text-[11px] font-semibold tabular-nums text-slate-500">{hint}</div>}
@@ -173,7 +191,8 @@ const EVENT_TAGS = {
   resistance: { label: 'Resistance break', className: 'border-emerald-600 bg-emerald-600 text-white' },
   support: { label: 'Support break', className: 'border-rose-500 bg-rose-500 text-white' },
   absolute: { label: 'Absolute profit', className: 'border-sky-600 bg-sky-600 text-white' },
-  max: { label: 'Max profit', className: 'border-amber-500 bg-amber-100 text-amber-800' },
+  max: { label: 'Max profit', className: 'border-amber-600 bg-amber-500 text-white' },
+  loss: { label: 'Max loss', className: 'border-slate-900 bg-slate-900 text-white' },
 } satisfies Record<string, CandleTag>;
 
 // The breaking and profit candles, as one candle strip (same chart as the historical page).
@@ -184,6 +203,7 @@ function EventCandles({ analysis }: { analysis: OptionsProfitAnalysis }) {
     { tag: EVENT_TAGS.resistance, candle: analysis.resistanceBreakingCandle },
     { tag: EVENT_TAGS.absolute, candle: analysis.absoluteProfitCandle },
     { tag: EVENT_TAGS.max, candle: analysis.maxProfitCandle },
+    { tag: EVENT_TAGS.loss, candle: analysis.maxLossCandle },
   ];
   const byTime = new Map<string, { candle: HistoricalCandle; tags: CandleTag[] }>();
   for (const event of events) {
@@ -206,15 +226,60 @@ function EventCandles({ analysis }: { analysis: OptionsProfitAnalysis }) {
   );
 }
 
+// Max loss tile in the top row: the max loss candle's low as the price, and how far that is below the entry.
+// When the candle is missing, says so and asks for a re-run.
+function MaxLossTile({
+  candle,
+  entryPrice,
+  supportBroken,
+  stopLossBreached,
+  border = 'border-slate-200',
+}: {
+  candle: HistoricalCandle | null;
+  entryPrice: number;
+  supportBroken: boolean;
+  stopLossBreached: boolean;
+  border?: string;
+}) {
+  // Red once support is broken or the stop loss is breached; amber while neither has happened.
+  const tone = supportBroken || stopLossBreached ? 'text-rose-700' : 'text-amber-700';
+  if (!candle) {
+    return (
+      <div className={`rounded-lg border-2 border-dashed ${border} bg-transparent px-3 py-2.5`}>
+        <div className="text-[11px] font-bold text-rose-700">Max loss</div>
+        <div className="text-sm font-extrabold text-rose-700">Data not available</div>
+        <div className="mt-0.5 text-[11px] font-semibold text-rose-600">Please re-run options data</div>
+      </div>
+    );
+  }
+  const change = entryPrice > 0 ? ((candle.low - entryPrice) / entryPrice) * 100 : null;
+  return (
+    <div className={`rounded-lg border-2 ${border} bg-transparent px-3 py-2.5`}>
+      <div className="text-[11px] font-bold text-slate-600">Max loss</div>
+      <div className={`text-xl font-extrabold tabular-nums ${tone}`}>{price(candle.low)}</div>
+      <div className={`my-1.5 border-t-2 ${border}`} aria-hidden="true" />
+      <div className={`text-xl font-extrabold tabular-nums ${tone}`}>{pct(change)}</div>
+      <div className="mt-0.5 text-[11px] font-semibold tabular-nums text-slate-500">{stamp(candle.timestamp) ?? ''}</div>
+    </div>
+  );
+}
+
 // Full analysis for one stock. Closes on the close button, Escape, or any click outside the panel.
 export default function OptionsProfitModal({
   title,
   analysis,
   onClose,
+  onRerun,
+  rerunning = false,
+  rerunError,
 }: {
   title: string;
   analysis: OptionsProfitAnalysis;
   onClose: () => void;
+  // Re-runs the options calculation. Offered only while the max loss candle is missing.
+  onRerun?: () => void;
+  rerunning?: boolean;
+  rerunError?: string;
 }) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -235,20 +300,53 @@ export default function OptionsProfitModal({
 
   const status = statusOf(analysis);
   const levels = optionLevels(analysis);
+  // The large card's tint: red once the stop loss is breached; otherwise green once profit is achieved, amber while neither.
+  // Tile borders: the same colour as the card, in a darker shade so they stand out from the tint.
+  const tileBorder = analysis.stopLossBreached
+    ? 'border-rose-600'
+    : analysis.profitAchieved
+      ? 'border-emerald-600'
+      : 'border-amber-600';
+  // Scrollbar colour follows the card: red, green or amber (see the style block in the modal).
+  const scrollClass = analysis.stopLossBreached
+    ? 'options-scroll-red'
+    : analysis.profitAchieved
+      ? 'options-scroll-green'
+      : 'options-scroll-amber';
+  const cardTone = analysis.stopLossBreached
+    ? 'border-rose-600 bg-rose-200'
+    : analysis.profitAchieved
+      ? 'border-emerald-600 bg-emerald-50'
+      : 'border-amber-600 bg-amber-50';
 
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-2 backdrop-blur-sm md:p-6"
       onClick={onClose}
     >
+      <style>{`
+        .options-scroll { scrollbar-width: thin; }
+        .options-scroll-red { scrollbar-color: #e11d48 #fda4af; }
+        .options-scroll-green { scrollbar-color: #059669 #a7f3d0; }
+        .options-scroll-amber { scrollbar-color: #d97706 #fde68a; }
+        .options-scroll-red::-webkit-scrollbar,
+        .options-scroll-green::-webkit-scrollbar,
+        .options-scroll-amber::-webkit-scrollbar { width: 10px; }
+        .options-scroll-red::-webkit-scrollbar-track { background: #fda4af; }
+        .options-scroll-green::-webkit-scrollbar-track { background: #a7f3d0; }
+        .options-scroll-amber::-webkit-scrollbar-track { background: #fde68a; }
+        .options-scroll-red::-webkit-scrollbar-thumb { background: #e11d48; border-radius: 8px; }
+        .options-scroll-green::-webkit-scrollbar-thumb { background: #059669; border-radius: 8px; }
+        .options-scroll-amber::-webkit-scrollbar-thumb { background: #d97706; border-radius: 8px; }
+      `}</style>
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="options-profit-title"
         onClick={(event) => event.stopPropagation()}
-        className="flex max-h-[94vh] w-full max-w-[min(96vw,1600px)] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-slate-50 shadow-2xl"
+        className={`flex max-h-[94vh] w-full max-w-[min(96vw,1600px)] flex-col overflow-hidden rounded-2xl border shadow-2xl ${cardTone}`}
       >
-        <header className="flex items-start justify-between gap-4 border-b border-slate-200 bg-white px-5 py-4">
+        <header className={`flex items-start justify-between gap-4 border-b-2 ${tileBorder} px-5 py-4`}>
           <div className="min-w-0">
             <p className="text-xs font-extrabold uppercase tracking-wide text-slate-500">Options profit analysis</p>
             <h2 id="options-profit-title" className="truncate text-2xl font-extrabold tracking-tight text-slate-900">
@@ -262,35 +360,53 @@ export default function OptionsProfitModal({
               <FlagPill label="Resistance broken" on={analysis.resistanceBroken} good />
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className="shrink-0 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-bold text-slate-700 shadow-sm transition hover:bg-slate-100"
-          >
-            Close ✕
-          </button>
+          <div className="flex shrink-0 flex-col items-end gap-1.5">
+            <div className="flex items-center gap-2">
+              {!analysis.maxLossCandle && onRerun && (
+                <button
+                  type="button"
+                  onClick={onRerun}
+                  disabled={rerunning}
+                  className="rounded-md border border-slate-800 bg-slate-800 px-3 py-1.5 text-sm font-bold text-white shadow-sm transition hover:bg-slate-700 disabled:opacity-60"
+                >
+                  {rerunning ? 'Re-running…' : 'Re-run options data'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close"
+                className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-bold text-slate-700 shadow-sm transition hover:bg-slate-100"
+              >
+                Close ✕
+              </button>
+            </div>
+            {rerunError && <p className="text-xs font-semibold text-rose-700">{rerunError}</p>}
+          </div>
         </header>
 
-        <div className="grid flex-1 grid-cols-1 gap-4 overflow-y-auto p-4 md:p-5">
-          <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-            <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-              <Tile label="Entry price" value={price(analysis.entryPrice)} />
-              <Tile label="Stop loss" value={price(analysis.stopLossPrice)} tone="text-rose-700" />
+        <div className={`options-scroll ${scrollClass} grid flex-1 grid-cols-1 gap-4 overflow-y-auto p-4 md:p-5`}>
+          <section className={`rounded-xl border p-4 shadow-sm ${cardTone}`}>
+            <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-7">
+              <Tile label="Entry price" value={price(analysis.entryPrice)} border={tileBorder} />
+              <Tile label="Stop loss" value={price(analysis.stopLossPrice)} tone="text-rose-700" border={tileBorder} />
               <Tile
                 label="Resistance (entry +10%)"
-                value={price(levels.resistance)}
+                border={tileBorder}
+                value={price(analysis.resistanceBreakingCandle ? analysis.resistanceBreakingCandle.close : levels.resistance)}
                 tone="text-emerald-700"
                 hint={analysis.resistanceBreakingCandle ? `Broken at ${stamp(analysis.resistanceBreakingCandle.timestamp)}` : 'Not broken'}
               />
               <Tile
                 label="Support (entry −10%)"
-                value={price(levels.support)}
+                border={tileBorder}
+                value={price(analysis.supportBreakingCandle ? analysis.supportBreakingCandle.low : levels.support)}
                 tone={analysis.supportBroken ? 'text-rose-700' : 'text-slate-900'}
                 hint={analysis.supportBreakingCandle ? `Broken at ${stamp(analysis.supportBreakingCandle.timestamp)}` : 'Holding'}
               />
               <ProfitTile
-                label="Absolute profit (freezes at stop loss)"
+                label="Absolute profit (Pre SL)"
+                border={tileBorder}
                 value={analysis.absoluteProfit}
                 percentage={analysis.absoluteProfitPercentage}
                 date={analysis.absoluteProfitDate}
@@ -298,15 +414,23 @@ export default function OptionsProfitModal({
               />
               <ProfitTile
                 label="Maximum profit"
+                border={tileBorder}
                 value={analysis.maxProfit}
                 percentage={analysis.maxProfitPercentage}
                 date={analysis.maxProfitDate}
                 candle={analysis.maxProfitCandle}
               />
+              <MaxLossTile
+                border={tileBorder}
+                candle={analysis.maxLossCandle}
+                entryPrice={analysis.entryPrice}
+                supportBroken={analysis.supportBroken}
+                stopLossBreached={analysis.stopLossBreached}
+              />
             </div>
           </section>
 
-          <Section title="Breaking and profit candles">
+          <Section title="Breaking and profit candles" tone={cardTone}>
             <EventCandles analysis={analysis} />
           </Section>
         </div>
