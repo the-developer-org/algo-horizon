@@ -622,7 +622,7 @@ export default function GoldManualPnlPage() {
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
             <div className="flex items-center gap-3">
               <h2 className="text-sm font-extrabold uppercase tracking-wider text-slate-700">
-                Saved Gold Trades (Nawaz)
+                Saved Gold Trades ()
               </h2>
 
               <span
