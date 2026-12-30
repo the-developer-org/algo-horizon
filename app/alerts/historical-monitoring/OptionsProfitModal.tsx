@@ -131,11 +131,11 @@ function ProfitTile({
   const tone = percentage >= 10 ? 'text-emerald-700' : 'text-amber-700';
   return (
     <div className={`rounded-lg border-2 ${border} bg-transparent px-3 py-2.5`}>
-      <div className="text-[11px] font-bold text-slate-600">{label}</div>
+      <div className="text-[11px] font-bold">{label}</div>
       <div className={`text-xl font-extrabold tabular-nums ${tone}`}>{price(value)}</div>
       <div className={`my-1.5 border-t-2 ${border}`} aria-hidden="true" />
       <div className={`text-xl font-extrabold tabular-nums ${tone}`}>{pct(percentage)}</div>
-      <div className="mt-0.5 text-[11px] font-semibold tabular-nums text-slate-500">{profitDateHint(date, candle)}</div>
+      <div className="mt-0.5 text-[11px] font-semibold tabular-nums">{profitDateHint(date, candle)}</div>
     </div>
   );
 }
@@ -143,7 +143,7 @@ function ProfitTile({
 function Section({ title, children, tone = 'border-slate-200 bg-white' }: { title: string; children: ReactNode; tone?: string }) {
   return (
     <section className={`rounded-xl border p-4 shadow-sm ${tone}`}>
-      <h3 className="mb-3 text-xs font-extrabold uppercase tracking-wide text-slate-600">{title}</h3>
+      <h3 className="mb-3 text-xs font-extrabold uppercase tracking-wide">{title}</h3>
       {children}
     </section>
   );
@@ -164,9 +164,9 @@ function Tile({
 }) {
   return (
     <div className={`rounded-lg border-2 ${border} bg-transparent px-3 py-2.5`}>
-      <div className="text-[11px] font-bold text-slate-600">{label}</div>
+      <div className="text-[11px] font-bold">{label}</div>
       <div className={`text-xl font-extrabold tabular-nums ${tone}`}>{value}</div>
-      {hint && <div className="mt-0.5 text-[11px] font-semibold tabular-nums text-slate-500">{hint}</div>}
+      {hint && <div className="mt-0.5 text-[11px] font-semibold tabular-nums">{hint}</div>}
     </div>
   );
 }
@@ -174,7 +174,7 @@ function Tile({
 // Yes/no status pill. `good` says whether "on" is a positive outcome, so the colour matches the meaning.
 function FlagPill({ label, on, good }: { label: string; on: boolean; good: boolean }) {
   const tone = !on
-    ? 'border-slate-300 bg-slate-100 text-slate-500'
+    ? 'border-current bg-transparent opacity-60'
     : good
       ? 'border-emerald-600 bg-emerald-600 text-white'
       : 'border-rose-500 bg-rose-500 text-white';
@@ -197,7 +197,7 @@ const EVENT_TAGS = {
 
 // The breaking and profit candles, as one candle strip (same chart as the historical page).
 // A candle that is the same bar for two events is drawn once, and its tags list both events.
-function EventCandles({ analysis }: { analysis: OptionsProfitAnalysis }) {
+function EventCandles({ analysis, ink }: { analysis: OptionsProfitAnalysis; ink: string }) {
   const events: Array<{ tag: CandleTag; candle: HistoricalCandle | null }> = [
     { tag: EVENT_TAGS.support, candle: analysis.supportBreakingCandle },
     { tag: EVENT_TAGS.resistance, candle: analysis.resistanceBreakingCandle },
@@ -215,12 +215,13 @@ function EventCandles({ analysis }: { analysis: OptionsProfitAnalysis }) {
   const ordered = [...byTime.values()].sort((a, b) => a.candle.timestamp.localeCompare(b.candle.timestamp));
 
   if (ordered.length === 0) {
-    return <p className="text-sm font-medium text-slate-500">No breaking or profit candles for this stock.</p>;
+    return <p className="text-sm font-medium">No breaking or profit candles for this stock.</p>;
   }
 
   return (
     <CandleStrip
       candles={ordered.map((entry) => entry.candle)}
+      muted={ink}
       tagsFor={(candle) => byTime.get(candle.timestamp)?.tags ?? []}
     />
   );
@@ -255,11 +256,11 @@ function MaxLossTile({
   const change = entryPrice > 0 ? ((candle.low - entryPrice) / entryPrice) * 100 : null;
   return (
     <div className={`rounded-lg border-2 ${border} bg-transparent px-3 py-2.5`}>
-      <div className="text-[11px] font-bold text-slate-600">Max loss</div>
+      <div className="text-[11px] font-bold">Max loss</div>
       <div className={`text-xl font-extrabold tabular-nums ${tone}`}>{price(candle.low)}</div>
       <div className={`my-1.5 border-t-2 ${border}`} aria-hidden="true" />
       <div className={`text-xl font-extrabold tabular-nums ${tone}`}>{pct(change)}</div>
-      <div className="mt-0.5 text-[11px] font-semibold tabular-nums text-slate-500">{stamp(candle.timestamp) ?? ''}</div>
+      <div className="mt-0.5 text-[11px] font-semibold tabular-nums">{stamp(candle.timestamp) ?? ''}</div>
     </div>
   );
 }
@@ -276,7 +277,7 @@ export default function OptionsProfitModal({
   title: string;
   analysis: OptionsProfitAnalysis;
   onClose: () => void;
-  // Re-runs the options calculation. Offered only while the max loss candle is missing.
+  // Re-runs the options calculation for this stock. Always offered when a request can be built.
   onRerun?: () => void;
   rerunning?: boolean;
   rerunError?: string;
@@ -307,6 +308,8 @@ export default function OptionsProfitModal({
     : analysis.profitAchieved
       ? 'border-emerald-600'
       : 'border-amber-600';
+  // Secondary text on the tinted card: a dark shade of the card's colour, so it reads clearly.
+  const ink = analysis.stopLossBreached ? 'text-rose-900' : analysis.profitAchieved ? 'text-emerald-900' : 'text-amber-900';
   // Scrollbar colour follows the card: red, green or amber (see the style block in the modal).
   const scrollClass = analysis.stopLossBreached
     ? 'options-scroll-red'
@@ -346,9 +349,9 @@ export default function OptionsProfitModal({
         onClick={(event) => event.stopPropagation()}
         className={`flex max-h-[94vh] w-full max-w-[min(96vw,1600px)] flex-col overflow-hidden rounded-2xl border shadow-2xl ${cardTone}`}
       >
-        <header className={`flex items-start justify-between gap-4 border-b-2 ${tileBorder} px-5 py-4`}>
+        <header className={`flex items-start justify-between gap-4 border-b-2 ${tileBorder} ${ink} px-5 py-4`}>
           <div className="min-w-0">
-            <p className="text-xs font-extrabold uppercase tracking-wide text-slate-500">Options profit analysis</p>
+            <p className="text-xs font-extrabold uppercase tracking-wide">Options profit analysis</p>
             <h2 id="options-profit-title" className="truncate text-2xl font-extrabold tracking-tight text-slate-900">
               {title}
             </h2>
@@ -362,7 +365,7 @@ export default function OptionsProfitModal({
           </div>
           <div className="flex shrink-0 flex-col items-end gap-1.5">
             <div className="flex items-center gap-2">
-              {!analysis.maxLossCandle && onRerun && (
+              {onRerun && (
                 <button
                   type="button"
                   onClick={onRerun}
@@ -386,7 +389,7 @@ export default function OptionsProfitModal({
         </header>
 
         <div className={`options-scroll ${scrollClass} grid flex-1 grid-cols-1 gap-4 overflow-y-auto p-4 md:p-5`}>
-          <section className={`rounded-xl border p-4 shadow-sm ${cardTone}`}>
+          <section className={`rounded-xl border p-4 shadow-sm ${cardTone} ${ink}`}>
             <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-7">
               <Tile label="Entry price" value={price(analysis.entryPrice)} border={tileBorder} />
               <Tile label="Stop loss" value={price(analysis.stopLossPrice)} tone="text-rose-700" border={tileBorder} />
@@ -430,8 +433,8 @@ export default function OptionsProfitModal({
             </div>
           </section>
 
-          <Section title="Breaking and profit candles" tone={cardTone}>
-            <EventCandles analysis={analysis} />
+          <Section title="Breaking and profit candles" tone={`${cardTone} ${ink}`}>
+            <EventCandles analysis={analysis} ink={ink} />
           </Section>
         </div>
       </div>

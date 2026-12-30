@@ -697,6 +697,26 @@ export default function HistoricalMonitoringClient() {
     return { analysis: stock.optionsProfitAnalysis, body };
   })();
 
+  // Options summary for a recommended or not recommended group: how many with options data reached 10% absolute
+  // profit, out of how many have data, and how many have no data.
+  const optionsSummary = (entries: Array<[string, HistoricalStock]>): ReactNode => {
+    const withData = entries.filter(([, item]) => item.optionsProfitAnalysis);
+    const passed = withData.filter(
+      ([, item]) => (item.optionsProfitAnalysis?.absoluteProfitPercentage ?? 0) >= 10,
+    ).length;
+    const missing = entries.length - withData.length;
+    return (
+      <p className="mb-3 text-xs font-bold text-slate-700">
+        Options: <span className="tabular-nums">{passed} of {withData.length}</span> passed
+        {missing > 0 && (
+          <>
+            {' '}· <span className="tabular-nums">{missing}</span> data not available
+          </>
+        )}
+      </p>
+    );
+  };
+
   // Company cards grid, shared by the plain list and both algo groups.
   const renderStockGrid = (
     entries: Array<[string, HistoricalStock]>,
@@ -1039,6 +1059,7 @@ export default function HistoricalMonitoringClient() {
             <div className="grid grid-cols-1 gap-6">
               <div>
                 <h3 className="mb-3 text-sm font-extrabold text-emerald-700">Recommended · {recommendedEntries.length}</h3>
+                {optionsSummary(recommendedEntries)}
                 {recommendedEntries.length === 0 ? (
                   <p className="text-sm font-medium text-slate-500">No stock passed the two-candle check.</p>
                 ) : (
@@ -1047,6 +1068,7 @@ export default function HistoricalMonitoringClient() {
               </div>
               <div>
                 <h3 className="mb-3 text-sm font-extrabold text-rose-700">Not recommended · {rejectedEntries.length}</h3>
+                {optionsSummary(rejectedEntries)}
                 {rejectedEntries.length === 0 ? (
                   <p className="text-sm font-medium text-slate-500">No rejected stocks.</p>
                 ) : (

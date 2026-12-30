@@ -60,9 +60,12 @@ export type CandleTag = { label: string; className: string };
 export default function CandleStrip({
   candles,
   tagsFor,
+  muted = 'text-slate-500',
 }: {
   candles: HistoricalCandle[];
   tagsFor?: (candle: HistoricalCandle) => CandleTag[];
+  // Text colour of the volume line.
+  muted?: string;
 }) {
   if (candles.length === 0) {
     return <p className="text-sm font-medium text-slate-500">No candles stored for this stock.</p>;
@@ -153,7 +156,7 @@ export default function CandleStrip({
                   {candle.close.toFixed(2)}
                 </span>
               </div>
-              <div className="mt-1.5 text-xs font-bold leading-none tabular-nums text-slate-500">
+              <div className={`mt-1.5 text-xs font-bold leading-none tabular-nums ${muted}`}>
                 Vol {volumeLabel(candle.volume)}
               </div>
             </div>
