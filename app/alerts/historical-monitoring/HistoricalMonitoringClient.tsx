@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import CandleStrip, { type HistoricalCandle } from './CandleStrip';
 import DateCalendar from './DateCalendar';
+import OptionsProfitModal, { OptionsResultBox, type OptionsProfitAnalysis } from './OptionsProfitModal';
 import { useAppDispatch, useAppSelector } from '@/lib/store/hooks';
 import { fetchInstrumentsMapping } from '@/lib/store/instrumentsSlice';
 import { runFunnel } from './strategies/funnel';
@@ -54,6 +55,8 @@ type HistoricalStock = {
   gapUpPct?: number | null;
   gapUp?: boolean | null;
   fiveMinCandles: HistoricalCandle[];
+  // Present only when the stock has an options analysis for the day.
+  optionsProfitAnalysis?: OptionsProfitAnalysis | null;
 };
 
 type HistoricalIndex = {
@@ -65,6 +68,15 @@ type HistoricalIndex = {
 type DayDocument = {
   tradeDate: string;
   indexes: Record<string, HistoricalIndex>;
+};
+
+// Body of POST /api/historical-monitoring/calculate-options-data. The server cannot read "|", so keys are sent with "-".
+type OptionsRunBody = {
+  index: string;
+  instrumentKey: string;
+  calculationDate: string;
+  closingPrice: number;
+  optionType: 'CE' | 'PE';
 };
 
 const backendBase = (process.env.NEXT_PUBLIC_BACKEND_URL || '').replace(/\/$/, '');
@@ -186,6 +198,11 @@ export default function HistoricalMonitoringClient() {
   }, [selectedIndex]);
   const [indexSort, setIndexSort] = useState<IndexSort>('avg');
   const [indexAlgo, setIndexAlgo] = useState(false);
+  // The options analysis modal: the open stock's name and analysis, or null when closed.
+  const [optionsView, setOptionsView] = useState<{ title: string; analysis: OptionsProfitAnalysis } | null>(null);
+  // The options calculation in progress or last failed, for one stock.
+  const [optionsRun, setOptionsRun] = useState<{ key: string; state: 'running' | 'error'; message?: string } | null>(null);
+  const closeOptions = useCallback(() => setOptionsView(null), []);
 
   // Load the company name -> instrument key mapping into Redux (cached after the first load).
   useEffect(() => {
@@ -602,6 +619,74 @@ export default function HistoricalMonitoringClient() {
     );
   };
 
+  // The request for one stock's options calculation. Needs the 09:15 and 09:20 candles: both green gives CE,
+  // both red gives PE, and a mix (or a doji) gives no request, so no button.
+  const optionsRequestFor = (key: string, item: HistoricalStock): OptionsRunBody | null => {
+    if (!selectedIndex || !tradeDate) return null;
+    const first = candleAt(item.fiveMinCandles, '09:15');
+    const second = candleAt(item.fiveMinCandles, '09:20');
+    if (!first || !second) return null;
+    const colourOf = (candle: HistoricalCandle) => (candle.close > candle.open ? 'green' : candle.close < candle.open ? 'red' : null);
+    const colour = colourOf(first);
+    if (!colour || colour !== colourOf(second)) return null;
+    return {
+      index: selectedIndex.replace('|', '-'),
+      instrumentKey: key.replace('|', '-'),
+      calculationDate: tradeDate,
+      closingPrice: second.close,
+      optionType: colour === 'green' ? 'CE' : 'PE',
+    };
+  };
+
+  // Reloads one day's document, so a stock calculated just now shows its options analysis.
+  const refreshDay = async (date: string) => {
+    const response = await fetch(`${API}/by-date?date=${encodeURIComponent(date)}`, { cache: 'no-store' });
+    if (!response.ok) throw new Error(await readApiError(response, `Could not reload ${date} (${response.status})`));
+    setDay((await response.json()) as DayDocument);
+  };
+
+  const runOptions = async (key: string, body: OptionsRunBody) => {
+    setOptionsRun({ key, state: 'running' });
+    try {
+      const response = await fetch(`${API}/calculate-options-data`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        cache: 'no-store',
+      });
+      if (!response.ok) {
+        throw new Error(await readApiError(response, `Options calculation failed (${response.status})`));
+      }
+      await refreshDay(body.calculationDate);
+      setOptionsRun(null);
+    } catch (e) {
+      setOptionsRun({ key, state: 'error', message: e instanceof Error ? e.message : 'Options calculation failed' });
+    }
+  };
+
+  // Button for a stock without options data, when its first two candles agree. Other stocks get nothing.
+  const runOptionsFor = (key: string, item: HistoricalStock): ReactNode => {
+    if (item.optionsProfitAnalysis) return null;
+    const body = optionsRequestFor(key, item);
+    if (!body) return null;
+    const busy = optionsRun?.state === 'running';
+    const running = busy && optionsRun?.key === key;
+    const failed = optionsRun?.state === 'error' && optionsRun.key === key;
+    return (
+      <div className="mb-3">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void runOptions(key, body)}
+          className="w-full rounded-lg border border-slate-800 bg-slate-800 px-3 py-2 text-xs font-extrabold text-white transition hover:bg-slate-700 disabled:opacity-60"
+        >
+          {running ? 'Calculating options…' : `Run options data (${body.optionType})`}
+        </button>
+        {failed && <p className="mt-1.5 text-xs font-semibold text-rose-700">{optionsRun?.message}</p>}
+      </div>
+    );
+  };
+
   // Company cards grid, shared by the plain list and both algo groups.
   const renderStockGrid = (
     entries: Array<[string, HistoricalStock]>,
@@ -629,6 +714,13 @@ export default function HistoricalMonitoringClient() {
             {badgeFor?.(key)}
           </div>
           {detailsFor?.(key)}
+          {runOptionsFor(key, item)}
+          {item.optionsProfitAnalysis && (
+            <OptionsResultBox
+              analysis={item.optionsProfitAnalysis}
+              onOpen={(analysis) => setOptionsView({ title: stockTitle(key, item, namesByKey), analysis })}
+            />
+          )}
           <CandleStrip candles={item.fiveMinCandles} />
         </div>
       ))}
@@ -956,6 +1048,10 @@ export default function HistoricalMonitoringClient() {
             renderStockGrid(stockEntries)
           )}
         </section>
+      )}
+
+      {optionsView && (
+        <OptionsProfitModal title={optionsView.title} analysis={optionsView.analysis} onClose={closeOptions} />
       )}
     </main>
   );

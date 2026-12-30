@@ -54,7 +54,16 @@ function spreadLabels(items: Array<{ key: string; y: number }>) {
 // company share a single price scale, so each body and wick sits at its real price, and
 // each value is written at the point it belongs to: high and low at the wick ends,
 // open and close at the body edges.
-export default function CandleStrip({ candles }: { candles: HistoricalCandle[] }) {
+// Optional tags drawn above each candle's time (for example the event a candle belongs to).
+export type CandleTag = { label: string; className: string };
+
+export default function CandleStrip({
+  candles,
+  tagsFor,
+}: {
+  candles: HistoricalCandle[];
+  tagsFor?: (candle: HistoricalCandle) => CandleTag[];
+}) {
   if (candles.length === 0) {
     return <p className="text-sm font-medium text-slate-500">No candles stored for this stock.</p>;
   }
@@ -103,6 +112,18 @@ export default function CandleStrip({ candles }: { candles: HistoricalCandle[] }
             <div key={candle.timestamp} className="relative flex min-w-[7rem] flex-1 flex-col items-center">
               {index > 0 && (
                 <span aria-hidden="true" className="absolute -left-3 top-0 bottom-0 w-px bg-slate-300/60" />
+              )}
+              {tagsFor && (
+                <div className="mb-1.5 flex flex-col items-center gap-1">
+                  {tagsFor(candle).map((tag) => (
+                    <span
+                      key={tag.label}
+                      className={`whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-extrabold leading-none ${tag.className}`}
+                    >
+                      {tag.label}
+                    </span>
+                  ))}
+                </div>
               )}
               <div className={`rounded border px-1.5 py-0.5 text-[13px] font-bold leading-none tabular-nums ${style.tone} ${style.frame}`}>
                 {clockLabel(candle.timestamp)}
