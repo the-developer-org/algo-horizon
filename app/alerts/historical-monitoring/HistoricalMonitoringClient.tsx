@@ -234,6 +234,7 @@ export default function HistoricalMonitoringClient() {
     let cancelled = false;
     setDayLoading(true);
     setDayError(null);
+    setDay(null); // drop the previous day so the loader shows while the new one loads
     setSelectedIndex(null);
     (async () => {
       try {
@@ -719,13 +720,19 @@ export default function HistoricalMonitoringClient() {
           </div>
         </div>
 
-        {dayError && !day ? (
-          <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-3 text-sm font-medium text-slate-500">{dayError}</p>
-        ) : dayLoading && !day ? (
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="h-28 animate-pulse rounded-xl bg-slate-100" />
-            <div className="h-28 animate-pulse rounded-xl bg-slate-100" />
+        {dayLoading ? (
+          <div role="status" aria-live="polite" aria-label={`Loading ${tradeDate ?? 'day'}`}>
+            <p className="mb-3 text-xs font-semibold text-slate-500">Loading {tradeDate ?? 'day'}…</p>
+            <div className="grid grid-cols-1 gap-6">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                {Array.from({ length: 8 }, (_, i) => (
+                  <div key={i} className="h-28 animate-pulse rounded-xl border-2 border-slate-200 bg-slate-100" />
+                ))}
+              </div>
+            </div>
           </div>
+        ) : dayError && !day ? (
+          <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-3 text-sm font-medium text-slate-500">{dayError}</p>
         ) : indexEntries.length === 0 ? (
           <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-3 text-sm font-medium text-slate-500">
             No index data for this day.
