@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import CandleStrip, { type HistoricalCandle } from './CandleStrip';
 import DateCalendar from './DateCalendar';
 import OptionsProfitModal, { OptionsResultBox, type OptionsProfitAnalysis } from './OptionsProfitModal';
+import HistoricalTabs from './HistoricalTabs';
 import { useAppDispatch, useAppSelector } from '@/lib/store/hooks';
 import { fetchInstrumentsMapping } from '@/lib/store/instrumentsSlice';
 import { runFunnel } from './strategies/funnel';
@@ -48,7 +49,7 @@ type IndexChange = {
   pct930: number | null;
 };
 
-type HistoricalStock = {
+export type HistoricalStock = {
   companyName: string | null;
   // Yesterday's close, and the opening candle's gap against it (a percentage, e.g. 0.69 = 0.69%).
   prevClose?: number | null;
@@ -59,13 +60,13 @@ type HistoricalStock = {
   optionsProfitAnalysis?: OptionsProfitAnalysis | null;
 };
 
-type HistoricalIndex = {
+export type HistoricalIndex = {
   indexName: string | null;
   change: IndexChange | null;
   stocks: Record<string, HistoricalStock>;
 };
 
-type DayDocument = {
+export type DayDocument = {
   tradeDate: string;
   indexes: Record<string, HistoricalIndex>;
 };
@@ -80,7 +81,7 @@ type OptionsRunBody = {
 };
 
 const backendBase = (process.env.NEXT_PUBLIC_BACKEND_URL || '').replace(/\/$/, '');
-const API = `${backendBase}/api/historical-monitoring`;
+export const API = `${backendBase}/api/historical-monitoring`;
 
 // Today's date in IST as YYYY-MM-DD, used as the upper bound for /dates.
 function istToday() {
@@ -160,7 +161,7 @@ function stockTitle(key: string, stock: HistoricalStock, namesByKey: Record<stri
   return namesByKey[key] ?? stock.companyName ?? key;
 }
 
-async function readApiError(response: Response, fallback: string) {
+export async function readApiError(response: Response, fallback: string) {
   try {
     const body = await response.json();
     if (typeof body?.message === 'string') return body.message;
@@ -763,6 +764,7 @@ export default function HistoricalMonitoringClient() {
         <div>
           <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">Historical Monitoring</h1>
         </div>
+        <HistoricalTabs active="monitoring" />
         <div className="relative">
           <button
             type="button"
